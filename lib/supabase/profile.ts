@@ -1,7 +1,7 @@
 import type { User } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? "yuvakiranreddy7@gmail.com,charanorganics@outlook.com,charanorganics@gmail.com")
+const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? "yuvakiranreddy7@gmail.com,charanorganics@outlook.com,charanorganics@gmail.com,chinnammadu46@gmail.com")
   .split(",")
   .map((email) => email.trim().toLowerCase())
   .filter(Boolean);

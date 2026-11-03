@@ -90,16 +90,43 @@ export function SiteHeader() {
   useEffect(() => {
     const supabase = createClient();
 
-    function evaluateAdmin(user: any) {
+    async function evaluateAdmin(user: any) {
       if (!user) {
         setIsAdmin(false);
         return;
       }
-      const adminEmails = ["yuvakiranreddy7@gmail.com", "charanorganics@outlook.com", "charanorganics@gmail.com"];
+      const adminEmails = [
+        "yuvakiranreddy7@gmail.com",
+        "charanorganics@outlook.com",
+        "charanorganics@gmail.com",
+        "chinnammadu46@gmail.com",
+      ];
       const email = user.email?.toLowerCase();
       const isMeta = user.user_metadata?.role === "admin" || (email && adminEmails.includes(email));
 
-      setIsAdmin(Boolean(isMeta));
+      if (isMeta) {
+        setIsAdmin(true);
+        return;
+      }
+
+      if (user.id) {
+        try {
+          const { data: profile } = await supabase
+            .from("lms_profiles")
+            .select("role")
+            .eq("id", user.id)
+            .maybeSingle();
+
+          if (profile?.role === "admin") {
+            setIsAdmin(true);
+            return;
+          }
+        } catch {
+          // Ignore network or RLS policy errors silently
+        }
+      }
+
+      setIsAdmin(false);
     }
 
     // 1. Fast local session check (instant, zero network latency)
