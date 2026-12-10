@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Clock,
   CheckCircle2,
@@ -21,9 +22,18 @@ import {
   Layers,
   ArrowUpDown,
   FileCheck,
+  Sparkles,
+  UserPlus,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { approveEnrollment, rejectEnrollment } from "@/app/actions/enrollment";
+import {
+  GrantAccessModal,
+  type MinimalStudent,
+  type MinimalCourse,
+  type PreEnrollmentItem,
+} from "./grant-access-modal";
+import { CourseAccessManagerModal } from "./course-access-manager-modal";
 
 export type CourseDetail = {
   name: string;
@@ -61,12 +71,26 @@ export type ActiveStudentEnrollment = {
 export function AdminEnrollmentsClient({
   initialRequests,
   initialActiveStudents,
+  allCourses = [],
+  allStudents = [],
+  initialPreEnrollments = [],
 }: {
   initialRequests: EnrollmentRequestItem[];
   initialActiveStudents: ActiveStudentEnrollment[];
+  allCourses?: MinimalCourse[];
+  allStudents?: MinimalStudent[];
+  initialPreEnrollments?: PreEnrollmentItem[];
 }) {
+  const router = useRouter();
   const [requests, setRequests] = useState<EnrollmentRequestItem[]>(initialRequests);
   const [activeStudents, setActiveStudents] = useState<ActiveStudentEnrollment[]>(initialActiveStudents);
+  const [preEnrollments, setPreEnrollments] = useState<PreEnrollmentItem[]>(initialPreEnrollments);
+
+  // Manual Grant Modal
+  const [grantModalOpen, setGrantModalOpen] = useState(false);
+  const [selectedStudentForGrant, setSelectedStudentForGrant] = useState<string | undefined>(undefined);
+  const [modalTab, setModalTab] = useState<"create_account" | "existing" | "new_email">("create_account");
+  const [courseAccessModalOpen, setCourseAccessModalOpen] = useState(false);
 
   // Filter & Search states
   const [activeTab, setActiveTab] = useState<"pending" | "active" | "rejected" | "all">("pending");
@@ -235,7 +259,7 @@ export function AdminEnrollmentsClient({
 
   return (
     <div className="space-y-6">
-      {/* ── Executive Metrics Row ── */}
+      {/* â”€â”€ Executive Metrics Row â”€â”€ */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-[2rem] bg-white p-5 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
           <div className="flex items-center justify-between text-amber-500">
@@ -298,7 +322,7 @@ export function AdminEnrollmentsClient({
         </div>
       </div>
 
-      {/* ── Search Bar & Navigation Tabs ── */}
+      {/* â”€â”€ Search Bar & Navigation Tabs â”€â”€ */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         {/* Search */}
         <label className="flex flex-1 max-w-md items-center gap-3 rounded-full bg-white px-4 py-3 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
@@ -318,6 +342,44 @@ export function AdminEnrollmentsClient({
             </button>
           )}
         </label>
+
+        {/* Action Buttons: Create Student Account, Manage by Course & Manual Grant */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCourseAccessModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-full bg-emerald-600/15 border border-emerald-500/35 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white px-4 py-2.5 text-xs font-black shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap"
+          >
+            <Users size={15} />
+            <span>Manage Course Access</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedStudentForGrant(undefined);
+              setModalTab("create_account");
+              setGrantModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2.5 text-xs font-black shadow-md transition active:scale-95 cursor-pointer whitespace-nowrap"
+          >
+            <UserPlus size={15} />
+            <span>+ Create Student Account</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedStudentForGrant(undefined);
+              setModalTab("existing");
+              setGrantModalOpen(true);
+            }}
+            className="flex items-center gap-2 rounded-full bg-forest hover:bg-leaf text-white px-4 py-2.5 text-xs font-bold shadow-md transition active:scale-95 cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles size={15} />
+            <span>+ Grant Course Access</span>
+          </button>
+        </div>
 
         {/* View Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
@@ -364,9 +426,9 @@ export function AdminEnrollmentsClient({
         </div>
       </div>
 
-      {/* ══════════════════════════════════════════════════════════════════════
+      {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           TAB 1: PENDING VERIFICATION REQUESTS
-      ══════════════════════════════════════════════════════════════════════ */}
+      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {(activeTab === "pending" || activeTab === "all") && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
@@ -610,9 +672,9 @@ export function AdminEnrollmentsClient({
         </section>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
+      {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           TAB 2: ACTIVE ENROLLED STUDENTS
-      ══════════════════════════════════════════════════════════════════════ */}
+      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {(activeTab === "active" || activeTab === "all") && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
@@ -760,9 +822,9 @@ export function AdminEnrollmentsClient({
         </section>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
+      {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           TAB 3: REJECTED REQUESTS
-      ══════════════════════════════════════════════════════════════════════ */}
+      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {(activeTab === "rejected" || activeTab === "all") && (
         <section className="space-y-4">
           <div className="flex items-center justify-between">
@@ -842,9 +904,9 @@ export function AdminEnrollmentsClient({
         </section>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
+      {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           COURSES BREAKDOWN MODAL (Responsive for Mobile & Desktop)
-      ══════════════════════════════════════════════════════════════════════ */}
+      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {coursesModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in"
@@ -951,9 +1013,9 @@ export function AdminEnrollmentsClient({
         </div>
       )}
 
-      {/* ══════════════════════════════════════════════════════════════════════
+      {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           PAYMENT PROOF MODAL (Full Resolution Lightbox)
-      ══════════════════════════════════════════════════════════════════════ */}
+      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */}
       {proofModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in"
@@ -1001,6 +1063,33 @@ export function AdminEnrollmentsClient({
           </div>
         </div>
       )}
+
+      {/* Manual Grant Course Access Modal */}
+      <GrantAccessModal
+        isOpen={grantModalOpen}
+        onClose={() => {
+          setGrantModalOpen(false);
+          setSelectedStudentForGrant(undefined);
+        }}
+        students={allStudents}
+        courses={allCourses}
+        pendingPreEnrollments={preEnrollments}
+        preSelectedStudentId={selectedStudentForGrant}
+        initialTab={modalTab}
+        onSuccess={() => {
+          router.refresh();
+        }}
+      />
+
+      {/* Per-Course Access & Tag Emails Manager */}
+      <CourseAccessManagerModal
+        isOpen={courseAccessModalOpen}
+        onClose={() => {
+          setCourseAccessModalOpen(false);
+          router.refresh();
+        }}
+        courses={allCourses}
+      />
     </div>
   );
 }

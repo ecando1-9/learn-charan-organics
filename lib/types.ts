@@ -1,6 +1,7 @@
 export type CourseLevel = "Beginner" | "Intermediate" | "Advanced";
 
 export type Lesson = {
+  id?: string;
   slug: string;
   title: string;
   duration: string;
@@ -37,6 +38,8 @@ export type CoursePdfResource = {
   size?: string;
 };
 
+export type CourseAvailabilityStatus = "available" | "upcoming";
+
 export type Course = {
   id?: string;
   slug: string;
@@ -67,6 +70,11 @@ export type Course = {
   isPending?: boolean;
   pendingUtr?: string | null;
   createdAt?: string;
+  // Upcoming courses & pre-booking
+  availabilityStatus?: CourseAvailabilityStatus;
+  launchDate?: string | null;
+  isUpcoming?: boolean;
+  preBookCount?: number;
 };
 
 export type FreeClass = {
@@ -117,4 +125,61 @@ export type GroupMessage = {
     email: string;
     avatar_url: string | null;
   };
+};
+
+// ── Banners & Promotions ──
+export type Banner = {
+  id: string;
+  title: string;
+  description?: string | null;
+  imageUrl: string;
+  imagePublicId?: string | null;
+  ctaText?: string;
+  ctaLink?: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+  sortOrder: number;
+  createdAt?: string;
+};
+
+// ── Announcements ──
+export type AnnouncementType = "General" | "Course Announcement" | "Offer" | "Important Notice";
+
+export type Announcement = {
+  id: string;
+  title: string;
+  message: string;
+  imageUrl?: string | null;
+  imagePublicId?: string | null;
+  type: AnnouncementType;
+  courseId?: string | null;
+  courseTitle?: string | null;
+  ctaText?: string;
+  ctaLink?: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+  priority: number;
+  createdAt?: string;
+};
+
+// ── Student Reviews with Images ──
+export type ReviewImage = {
+  url: string;
+  publicId?: string;
+};
+
+export type StudentReview = {
+  id?: string;
+  user_id?: string | null;
+  name: string;
+  role: string;
+  quote: string;
+  avatar: string;
+  rating?: number;
+  images?: ReviewImage[];
+  published?: boolean;
+  created_at?: string;
+  isNew?: boolean;
 };

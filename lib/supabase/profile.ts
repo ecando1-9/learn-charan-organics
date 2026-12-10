@@ -1,14 +1,9 @@
 import type { User } from "@supabase/supabase-js";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { claimPreEnrollments } from "@/lib/pre-enrollments";
+import { getDefaultLmsRole } from "@/lib/supabase/roles";
 
-const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? "yuvakiranreddy7@gmail.com,charanorganics@outlook.com,charanorganics@gmail.com,chinnammadu46@gmail.com")
-  .split(",")
-  .map((email) => email.trim().toLowerCase())
-  .filter(Boolean);
-
-export function getDefaultLmsRole(email?: string | null) {
-  return email && ADMIN_EMAILS.includes(email.toLowerCase()) ? "admin" : "student";
-}
+export { getDefaultLmsRole };
 
 export async function checkUserIsAdmin(userId: string, email?: string | null): Promise<boolean> {
   if (email && getDefaultLmsRole(email) === "admin") {
@@ -70,6 +65,10 @@ export async function ensureLmsProfile(user: User) {
         { onConflict: "id", ignoreDuplicates: true }
       );
     }
+
+    // Automatically claim any pre-enrolled courses assigned by admin to this email.
+    // The enrollment duration begins strictly on this exact account signup/login date.
+    await claimPreEnrollments(user);
   } catch (err: any) {
     console.error("[ensureLmsProfile] Unexpected error:", err?.message || err);
   }

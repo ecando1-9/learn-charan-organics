@@ -45,11 +45,24 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 1. Validate user access (Auth + Purchase/Premium check)
-    const access = await validateUserCourseAccess(courseSlug);
+    // 1. Validate user access (Auth + Purchase/Premium check + Upcoming check + Lesson Preview check)
+    const access = await validateUserCourseAccess(courseSlug, lessonSlug);
     if (!access.hasAccess) {
-      const status = access.error === "unauthenticated" ? 401 : 403;
-      return NextResponse.json({ error: access.message }, { status });
+      const status =
+        access.error === "unauthenticated"
+          ? 401
+          : access.error === "upcoming_locked"
+          ? 423
+          : 403;
+      return NextResponse.json(
+        {
+          error: access.message,
+          launchDate: (access as any).launchDate,
+          expired: access.error === "expired",
+          expiredAt: (access as any).expiredAt,
+        },
+        { status }
+      );
     }
 
     const admin = createAdminClient();

@@ -2,9 +2,53 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { parsePdfResources, CoursePdfResource } from "@/lib/course-pdfs";
+import { checkUserIsAdmin } from "@/lib/supabase/profile";
+import { isLaunchDateInFutureIST } from "@/lib/course-data";
+import {
+  isEnrollmentExpired,
+  resolveEnrollmentWithRequestFallback,
+} from "@/lib/enrollment-expiry";
 import { v2 as cloudinary } from "cloudinary";
 
 export const dynamic = "force-dynamic";
+
+type CachedPdfEntry = {
+  bytes: Uint8Array;
+  expiresAt: number;
+};
+
+const PDF_CACHE_TTL_MS = 15 * 60 * 1000;
+const PDF_CACHE_MAX_ENTRIES = 25;
+
+function getServerPdfCache(): Map<string, CachedPdfEntry> {
+  const g = globalThis as unknown as { __lmsPdfBufferCache?: Map<string, CachedPdfEntry> };
+  if (!g.__lmsPdfBufferCache) {
+    g.__lmsPdfBufferCache = new Map();
+  }
+  return g.__lmsPdfBufferCache;
+}
+
+function getCachedPdfBytes(url: string): Uint8Array | null {
+  const cache = getServerPdfCache();
+  const entry = cache.get(url);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(url);
+    return null;
+  }
+  return entry.bytes;
+}
+
+function setCachedPdfBytes(url: string, bytes: Uint8Array) {
+  // Skip caching huge files (> 25 MB) to keep server RAM lean
+  if (bytes.byteLength > 25 * 1024 * 1024) return;
+  const cache = getServerPdfCache();
+  if (cache.size >= PDF_CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey) cache.delete(oldestKey);
+  }
+  cache.set(url, { bytes, expiresAt: Date.now() + PDF_CACHE_TTL_MS });
+}
 
 function getCloudinary() {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
@@ -61,8 +105,8 @@ function safePdfFilename(title?: string | null) {
   const base = (title || "course-notes")
     .replace(/[^a-z0-9\s._-]/gi, "")
     .trim()
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-") || "course-notes";
+    .replace(/\s+/g, " ")
+    || "course-notes";
   return base.toLowerCase().endsWith(".pdf") ? base : `${base}.pdf`;
 }
 
@@ -73,36 +117,39 @@ export async function GET(
   try {
     const { slug } = await params;
     const admin = createAdminClient();
+    const supabase = await createClient();
 
-    // 1. Fetch course details
-    let course: any = null;
-    const { data: cData, error: courseError } = await admin
-      .from("lms_courses")
-      .select("id, title, slug, is_free, price_inr, pdf_url, pdf_resources")
-      .eq("slug", slug)
-      .maybeSingle();
+    // 1. Run course lookup and user auth check in parallel to cut latency
+    const [courseRes, authRes] = await Promise.all([
+      admin.from("lms_courses").select("*").eq("slug", slug).maybeSingle(),
+      supabase.auth.getUser(),
+    ]);
 
-    if (courseError && courseError.message.includes("pdf_resources")) {
-      // Fallback if pdf_resources column does not exist
-      const { data: fallbackCourse } = await admin
-        .from("lms_courses")
-        .select("id, title, slug, is_free, price_inr, pdf_url")
-        .eq("slug", slug)
-        .maybeSingle();
-      course = fallbackCourse;
-    } else {
-      course = cData;
+    const { data: course, error: courseError } = courseRes;
+    const user = authRes.data?.user;
+
+    if (courseError) {
+      console.error("[Course PDF Access] Course lookup error:", courseError.message);
+      return NextResponse.json({ error: "Failed to look up course." }, { status: 500 });
     }
 
     if (!course) {
       return NextResponse.json({ error: "Course not found." }, { status: 404 });
     }
 
-    // 2. Query lms_pdf_resources as well
-    const { data: extraResources } = await admin
-      .from("lms_pdf_resources")
-      .select("id, title, storage_path")
-      .eq("course_id", course.id);
+    if (!user) {
+      return NextResponse.json(
+        { error: "Access restricted. Please log in to view formulation notes." },
+        { status: 401 }
+      );
+    }
+
+    // 2. Query extra PDF resources and check admin role in parallel
+    const [extraResResult, isAdmin] = await Promise.all([
+      admin.from("lms_pdf_resources").select("id, title, storage_path").eq("course_id", course.id),
+      checkUserIsAdmin(user.id, user.email),
+    ]);
+    const extraResources = extraResResult.data;
 
     // Combine all PDF resources
     const allResources: CoursePdfResource[] = parsePdfResources(
@@ -132,44 +179,60 @@ export async function GET(
       );
     }
 
-    // 3. Check access rights:
-    // STRICT: Only actively enrolled students and admins can download formulation notes and PDFs
-    const supabase = await createClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
+    // 3. Check course access rights:
+    const isFreeCourse = Boolean(course.is_free) || Number(course.price_inr) === 0;
+    const isUpcomingCourse =
+      course.availability_status === "upcoming" || Boolean(course.is_upcoming);
+    const isUpcomingLocked =
+      isUpcomingCourse && isLaunchDateInFutureIST(course.launch_date) && !isAdmin;
 
-    if (!user) {
+    if (isUpcomingLocked) {
       return NextResponse.json(
-        { error: "Access restricted. Please log in to download formulation notes." },
-        { status: 401 }
+        { error: "This course launches soon. PDF materials unlock on the launch date." },
+        { status: 403 }
       );
     }
 
-    // Check admin status
-    const { data: profile } = await admin
-      .from("lms_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-
-    const isAdmin = profile?.role === "admin";
-
-    if (!isAdmin) {
-      // Verify active enrollment in lms_enrollments
-      const { data: enrollment } = await admin
+    if (!isAdmin && !isFreeCourse) {
+      // Verify active non-expired enrollment in lms_enrollments
+      const { data: rawEnrollment } = await admin
         .from("lms_enrollments")
-        .select("id, status")
+        .select("*")
         .eq("user_id", user.id)
         .eq("course_id", course.id)
-        .eq("status", "active")
         .maybeSingle();
 
+      const enrollment = await resolveEnrollmentWithRequestFallback(admin, rawEnrollment);
+
+      let hasApprovedRequest = false;
       if (!enrollment) {
+        const { data: reqs } = await admin
+          .from("lms_enrollment_requests")
+          .select("id, status, course_ids, selected_all")
+          .eq("user_id", user.id)
+          .in("status", ["approved", "active"]);
+
+        hasApprovedRequest = Boolean(
+          (reqs ?? []).some(
+            (r: any) =>
+              r.selected_all ||
+              (Array.isArray(r.course_ids) && r.course_ids.includes(course.id))
+          )
+        );
+      }
+
+      if (
+        !hasApprovedRequest &&
+        (!enrollment || enrollment.status !== "active" || isEnrollmentExpired(enrollment))
+      ) {
+        const isExpired = Boolean(
+          enrollment && (enrollment.status === "expired" || isEnrollmentExpired(enrollment))
+        );
         return NextResponse.json(
           {
-            error:
-              "Access restricted. Only enrolled students can download formulation notes and PDFs for this course.",
+            error: isExpired
+              ? "Your access to this course has expired. Please re-enroll to view formulation PDFs."
+              : "Access restricted. Only enrolled students can view formulation notes and PDFs for this course.",
           },
           { status: 403 }
         );
@@ -193,25 +256,39 @@ export async function GET(
     }
 
     const wantsDownload = req.nextUrl.searchParams.get("download") === "true";
-    const downloadTargetUrl = getSignedPdfUrl(targetPdf.url, wantsDownload);
-
-    // Fetch upstream file (supports signed Cloudinary raw/image URLs and external hosts)
-    const upstreamRes = await fetch(downloadTargetUrl);
-
-    if (!upstreamRes.ok || !upstreamRes.body) {
-      // Fallback: redirect directly to the signed URL so the browser downloads/views directly
-      return NextResponse.redirect(downloadTargetUrl);
-    }
-
     const filename = safePdfFilename(targetPdf.title || course.title);
     const encodedFilename = encodeURIComponent(filename);
 
-    return new Response(upstreamRes.body, {
+    // Serve from server memory cache when available (auth & enrollment already verified above)
+    let pdfBytes = getCachedPdfBytes(targetPdf.url);
+    if (!pdfBytes) {
+      const targetUrl = getSignedPdfUrl(targetPdf.url, wantsDownload);
+      const upstreamRes = await fetch(targetUrl);
+
+      if (!upstreamRes.ok || !upstreamRes.body) {
+        if (wantsDownload) {
+          return NextResponse.redirect(targetUrl);
+        }
+        return NextResponse.json(
+          { error: "Unable to load PDF preview right now. Please try again." },
+          { status: 502 }
+        );
+      }
+
+      const buf = await upstreamRes.arrayBuffer();
+      pdfBytes = new Uint8Array(buf);
+      setCachedPdfBytes(targetPdf.url, pdfBytes);
+    }
+
+    return new Response(Buffer.from(pdfBytes), {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
+        "Content-Length": String(pdfBytes.byteLength),
         "Content-Disposition": `${wantsDownload ? "attachment" : "inline"}; filename="${filename}"; filename*=UTF-8''${encodedFilename}`,
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, max-age=180",
+        "Vary": "Cookie",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (err: any) {

@@ -3,6 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ensureLmsProfile } from "@/lib/supabase/profile";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
+import { sendAdminCourseAccessRequestEmail } from "@/lib/email";
+import { getAdminNotificationEmails, getAdminNotificationSettings } from "@/lib/admin-settings";
+import { insertEnrollmentRequestWithDurations } from "@/lib/enrollment-expiry";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +33,16 @@ export async function POST(request: NextRequest) {
     const utrNumber = ((formData.get("utr_number") as string) || "").trim() || null;
     const selectedAll = formData.get("selected_all") === "true";
     const proofFile = formData.get("proof_file") as File | null;
+    const rawDurations = formData.get("course_durations") as string | null;
+    let parsedCourseDurations: Record<string, any> | null = null;
+    if (rawDurations) {
+      try {
+        const p = JSON.parse(rawDurations);
+        if (p && typeof p === "object") parsedCourseDurations = p;
+      } catch {
+        // ignore invalid JSON
+      }
+    }
 
     if (courseIds.length === 0) {
       return NextResponse.json(
@@ -82,25 +95,58 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Insert enrollment request into database
-    const { error: insertError } = await admin.from("lms_enrollment_requests").insert({
-      user_id: user.id,
-      course_title: courseTitles,
-      course_ids: courseIds,
-      amount_inr: amount,
-      upi_id: PAYMENT_CONFIG.upiId,
-      utr_number: utrNumber,
-      payment_proof_url: paymentProofUrl,
-      selected_all: selectedAll,
-      status: "pending",
-    });
+    // Insert enrollment request into database (with per-course duration metadata)
+    const insertRes = await insertEnrollmentRequestWithDurations(
+      admin,
+      {
+        user_id: user.id,
+        course_title: courseTitles,
+        course_ids: courseIds,
+        amount_inr: amount,
+        upi_id: PAYMENT_CONFIG.upiId,
+        utr_number: utrNumber,
+        payment_proof_url: paymentProofUrl,
+        selected_all: selectedAll,
+        status: "pending",
+      },
+      parsedCourseDurations
+    );
 
-    if (insertError) {
-      console.error("[api/enrollment/submit] DB insert error:", insertError.message);
+    if (insertRes.error) {
+      console.error("[api/enrollment/submit] DB insert error:", insertRes.error);
       return NextResponse.json(
-        { success: false, error: insertError.message || "Could not save enrollment request." },
+        { success: false, error: insertRes.error || "Could not save enrollment request." },
         { status: 500 }
       );
+    }
+
+    // Alert Admin via Email about the new course access request
+    try {
+      const adminSettings = await getAdminNotificationSettings();
+      if (adminSettings.emailOnCourseRequest !== false) {
+        const adminEmails = await getAdminNotificationEmails();
+        if (adminEmails && adminEmails.length > 0) {
+          const studentName =
+            user.user_metadata?.full_name ||
+            user.user_metadata?.name ||
+            (user.email ? user.email.split("@")[0] : "Student");
+
+          await sendAdminCourseAccessRequestEmail({
+            adminEmails,
+            studentName,
+            studentEmail: user.email || "",
+            courseTitles: courseTitles || "Course Enrollment Request",
+            amount,
+            utrNumber,
+            paymentProofUrl,
+            requestId: insertRes.id,
+          }).catch((err) =>
+            console.warn("[api/enrollment/submit] Admin email alert error:", err?.message)
+          );
+        }
+      }
+    } catch (mailEx) {
+      console.warn("[api/enrollment/submit] Admin notification error:", mailEx);
     }
 
     return NextResponse.json({

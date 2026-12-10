@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { BookOpen, Users, Sparkles, PlayCircle, ChevronLeft, ChevronRight, Leaf, LogIn, GraduationCap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import type { Banner } from "@/lib/types";
 
-const slides = [
+const DEFAULT_SLIDES = [
   {
     id: "courses",
     title: "Master Natural Organic Product Manufacturing",
@@ -42,7 +43,36 @@ const slides = [
   }
 ];
 
-export function HeroCarousel() {
+interface HeroCarouselProps {
+  customBanners?: Banner[];
+}
+
+export function HeroCarousel({ customBanners }: HeroCarouselProps) {
+  const slides = useMemo(() => {
+    if (customBanners && customBanners.length > 0) {
+      return customBanners.map((b) => ({
+        id: b.id,
+        title: b.title,
+        description: b.description || "Explore our latest handcrafted natural product formulation workshops and courses.",
+        primaryAction: {
+          label: b.ctaText?.trim() || "Explore Now",
+          href: b.ctaLink?.trim() || "/courses",
+          icon: Sparkles,
+        },
+        secondaryAction: {
+          label: "View All Courses",
+          href: "/courses",
+          icon: BookOpen,
+        },
+        badge: "Special Highlight",
+        icon: Sparkles,
+        image: b.imageUrl,
+        gradient: "from-[#0a2318] via-[#05140e] to-emerald-950",
+      }));
+    }
+    return DEFAULT_SLIDES;
+  }, [customBanners]);
+
   const [current, setCurrent] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [user, setUser] = useState<any>(null);
@@ -56,6 +86,13 @@ export function HeroCarousel() {
   const [touchEndY, setTouchEndY] = useState<number | null>(null);
   const [mouseStartX, setMouseStartX] = useState<number | null>(null);
   const [isMouseDown, setIsMouseDown] = useState(false);
+
+  useEffect(() => {
+    // Reset index if slides change and current is out of range
+    if (current >= slides.length) {
+      setCurrent(0);
+    }
+  }, [slides.length, current]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -74,20 +111,22 @@ export function HeroCarousel() {
 
   // Auto-play timer that pauses when user is interacting
   useEffect(() => {
-    if (isPaused) return;
+    if (isPaused || slides.length <= 1) return;
 
     const timer = setInterval(() => {
       setCurrent((prev) => (prev + 1) % slides.length);
     }, 5500);
 
     return () => clearInterval(timer);
-  }, [isPaused, current]);
+  }, [isPaused, slides.length]);
 
   function nextSlide() {
+    if (slides.length <= 1) return;
     setCurrent((prev) => (prev + 1) % slides.length);
   }
 
   function prevSlide() {
+    if (slides.length <= 1) return;
     setCurrent((prev) => (prev - 1 + slides.length) % slides.length);
   }
 
@@ -281,49 +320,53 @@ export function HeroCarousel() {
         );
       })}
 
-      {/* Navigation Arrow Buttons — visible on mobile & desktop */}
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          prevSlide();
-        }}
-        className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-30 grid size-8 sm:size-11 place-items-center rounded-full bg-black/50 sm:bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition sm:opacity-0 sm:group-hover:opacity-100 opacity-80 border border-white/20 shadow-xl active:scale-90"
-        aria-label="Previous slide"
-      >
-        <ChevronLeft size={18} className="sm:size-[22px]" />
-      </button>
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          nextSlide();
-        }}
-        className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-30 grid size-8 sm:size-11 place-items-center rounded-full bg-black/50 sm:bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition sm:opacity-0 sm:group-hover:opacity-100 opacity-80 border border-white/20 shadow-xl active:scale-90"
-        aria-label="Next slide"
-      >
-        <ChevronRight size={18} className="sm:size-[22px]" />
-      </button>
+      {/* Navigation Arrow Buttons — only if more than 1 slide */}
+      {slides.length > 1 && (
+        <>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              prevSlide();
+            }}
+            className="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-30 grid size-8 sm:size-11 place-items-center rounded-full bg-black/50 sm:bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition sm:opacity-0 sm:group-hover:opacity-100 opacity-80 border border-white/20 shadow-xl active:scale-90"
+            aria-label="Previous slide"
+          >
+            <ChevronLeft size={18} className="sm:size-[22px]" />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              nextSlide();
+            }}
+            className="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-30 grid size-8 sm:size-11 place-items-center rounded-full bg-black/50 sm:bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition sm:opacity-0 sm:group-hover:opacity-100 opacity-80 border border-white/20 shadow-xl active:scale-90"
+            aria-label="Next slide"
+          >
+            <ChevronRight size={18} className="sm:size-[22px]" />
+          </button>
 
-      {/* Slide Dots Bar & Swipe Hint */}
-      <div className="absolute bottom-3 sm:bottom-4 left-0 right-0 z-30 flex flex-col items-center gap-1.5">
-        <div className="flex justify-center gap-2">
-          {slides.map((_, index) => (
-            <button
-              key={index}
-              onClick={(e) => {
-                e.stopPropagation();
-                setCurrent(index);
-              }}
-              className={`h-1.5 rounded-full transition-all duration-300 ${
-                index === current ? "w-8 bg-emerald-400 shadow-md" : "w-3 bg-white/50 hover:bg-white/80"
-              }`}
-              aria-label={`Slide ${index + 1}`}
-            />
-          ))}
-        </div>
-        <span className="sm:hidden text-[10px] font-bold text-white/60 tracking-wider">
-          👈 Swipe to explore 👉
-        </span>
-      </div>
+          {/* Slide Dots Bar & Swipe Hint */}
+          <div className="absolute bottom-3 sm:bottom-4 left-0 right-0 z-30 flex flex-col items-center gap-1.5">
+            <div className="flex justify-center gap-2">
+              {slides.map((_, index) => (
+                <button
+                  key={index}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setCurrent(index);
+                  }}
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    index === current ? "w-8 bg-emerald-400 shadow-md" : "w-3 bg-white/50 hover:bg-white/80"
+                  }`}
+                  aria-label={`Slide ${index + 1}`}
+                />
+              ))}
+            </div>
+            <span className="sm:hidden text-[10px] font-bold text-white/60 tracking-wider">
+              👈 Swipe to explore 👉
+            </span>
+          </div>
+        </>
+      )}
     </div>
   );
 }

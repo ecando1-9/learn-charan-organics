@@ -1,10 +1,11 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/theme-provider";
 import { Toaster } from "@/components/ui/toaster";
-
-const inter = Inter({ subsets: ["latin"], variable: "--font-sans" });
+import { TelemetryTracker } from "@/components/telemetry-tracker";
+import { RouteProgressBar } from "@/components/route-progress-bar";
+import { ScrollToTop } from "@/components/ui/scroll-to-top";
+import { Suspense } from "react";
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://learn.charanorganics.com"),
@@ -34,14 +35,10 @@ export const viewport: Viewport = {
   initialScale: 1
 };
 
-import { TelemetryTracker } from "@/components/telemetry-tracker";
-import { RouteProgressBar } from "@/components/route-progress-bar";
-import { Suspense } from "react";
-
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
-      <body className={`${inter.variable} font-sans antialiased`}>
+      <body className="font-sans antialiased">
         <ThemeProvider>
           <Suspense fallback={null}>
             <RouteProgressBar />
@@ -49,6 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <TelemetryTracker />
           {children}
           <Toaster />
+          <ScrollToTop />
         </ThemeProvider>
       </body>
     </html>

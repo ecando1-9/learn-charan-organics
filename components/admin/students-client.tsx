@@ -2,7 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Search, Users, ShieldAlert, GraduationCap, UserMinus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Search, Users, GraduationCap, UserMinus, Sparkles, UserPlus } from "lucide-react";
+import {
+  GrantAccessModal,
+  type MinimalCourse,
+  type PreEnrollmentItem,
+} from "./grant-access-modal";
+import { CourseAccessManagerModal } from "./course-access-manager-modal";
 
 type Profile = {
   id: string;
@@ -14,10 +21,27 @@ type Profile = {
   enrollment_count: number;
 };
 
-export function StudentsClient({ initialStudents }: { initialStudents: Profile[] }) {
+interface StudentsClientProps {
+  initialStudents: Profile[];
+  courses?: MinimalCourse[];
+  pendingPreEnrollments?: PreEnrollmentItem[];
+}
+
+export function StudentsClient({
+  initialStudents,
+  courses = [],
+  pendingPreEnrollments = [],
+}: StudentsClientProps) {
+  const router = useRouter();
   const [students] = useState<Profile[]>(initialStudents);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "enrolled" | "not_enrolled">("all");
+
+  // Grant access modal state
+  const [grantModalOpen, setGrantModalOpen] = useState(false);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(undefined);
+  const [modalTab, setModalTab] = useState<"create_account" | "existing" | "new_email">("create_account");
+  const [courseAccessModalOpen, setCourseAccessModalOpen] = useState(false);
 
   // Stats
   const totalCount = students.length;
@@ -76,7 +100,7 @@ export function StudentsClient({ initialStudents }: { initialStudents: Profile[]
         </div>
       </div>
 
-      {/* Filters and Search */}
+      {/* Filters and Search and Grant Action */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <label className="flex flex-1 max-w-md items-center gap-3 rounded-full bg-white px-4 py-3 shadow-soft dark:bg-white/5 border border-forest/5 dark:border-white/5">
           <Search size={18} className="text-ink/40 dark:text-cream/40" />
@@ -93,37 +117,76 @@ export function StudentsClient({ initialStudents }: { initialStudents: Profile[]
           )}
         </label>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setFilter("all")}
-            className={`rounded-full px-5 py-2 text-xs font-bold transition ${
-              filter === "all"
-                ? "bg-forest text-white"
-                : "bg-white text-ink/75 hover:bg-linen dark:bg-white/5 dark:text-cream/75 dark:hover:bg-white/10"
-            }`}
-          >
-            All ({totalCount})
-          </button>
-          <button
-            onClick={() => setFilter("enrolled")}
-            className={`rounded-full px-5 py-2 text-xs font-bold transition ${
-              filter === "enrolled"
-                ? "bg-forest text-white"
-                : "bg-white text-ink/75 hover:bg-linen dark:bg-white/5 dark:text-cream/75 dark:hover:bg-white/10"
-            }`}
-          >
-            Enrolled ({enrolledCount})
-          </button>
-          <button
-            onClick={() => setFilter("not_enrolled")}
-            className={`rounded-full px-5 py-2 text-xs font-bold transition ${
-              filter === "not_enrolled"
-                ? "bg-forest text-white"
-                : "bg-white text-ink/75 hover:bg-linen dark:bg-white/5 dark:text-cream/75 dark:hover:bg-white/10"
-            }`}
-          >
-            Not Enrolled ({notEnrolledCount})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1.5 rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/5 dark:border-white/5">
+            <button
+              onClick={() => setFilter("all")}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                filter === "all"
+                  ? "bg-forest text-white"
+                  : "text-ink/75 hover:bg-forest/5 dark:text-cream/75"
+              }`}
+            >
+              All ({totalCount})
+            </button>
+            <button
+              onClick={() => setFilter("enrolled")}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                filter === "enrolled"
+                  ? "bg-forest text-white"
+                  : "text-ink/75 hover:bg-forest/5 dark:text-cream/75"
+              }`}
+            >
+              Enrolled ({enrolledCount})
+            </button>
+            <button
+              onClick={() => setFilter("not_enrolled")}
+              className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                filter === "not_enrolled"
+                  ? "bg-forest text-white"
+                  : "text-ink/75 hover:bg-forest/5 dark:text-cream/75"
+              }`}
+            >
+              Not Enrolled ({notEnrolledCount})
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setCourseAccessModalOpen(true)}
+              className="flex items-center gap-1.5 rounded-full bg-emerald-600/15 border border-emerald-500/35 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white px-4 py-2 text-xs font-black shadow-xs transition active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <Users size={14} />
+              <span>Manage Course Access</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedStudentId(undefined);
+                setModalTab("create_account");
+                setGrantModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 text-xs font-black shadow-md transition active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <UserPlus size={14} />
+              <span>+ Create Student Account</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedStudentId(undefined);
+                setModalTab("existing");
+                setGrantModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 rounded-full bg-forest hover:bg-leaf text-white px-4 py-2 text-xs font-bold shadow-md transition active:scale-95 cursor-pointer whitespace-nowrap"
+            >
+              <Sparkles size={14} />
+              <span>+ Grant Course Access</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -191,16 +254,59 @@ export function StudentsClient({ initialStudents }: { initialStudents: Profile[]
               </div>
 
               {/* Actions */}
-              <Link
-                href={`/admin/students/${student.id}`}
-                className="rounded-full bg-forest px-4 py-2 text-center text-sm font-bold text-white hover:bg-leaf transition active:scale-95"
-              >
-                View Details
-              </Link>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedStudentId(student.id);
+                    setGrantModalOpen(true);
+                  }}
+                  className="rounded-full bg-emerald-600/10 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 px-3.5 py-2 text-xs font-bold hover:bg-emerald-600 hover:text-white transition active:scale-95 cursor-pointer whitespace-nowrap"
+                >
+                  + Grant Access
+                </button>
+                <Link
+                  href={`/admin/students/${student.id}`}
+                  className="rounded-full bg-forest px-4 py-2 text-center text-xs font-bold text-white hover:bg-leaf transition active:scale-95"
+                >
+                  View Details
+                </Link>
+              </div>
             </div>
           ))}
         </div>
       )}
+
+      {/* Grant Access Modal */}
+      <GrantAccessModal
+        isOpen={grantModalOpen}
+        onClose={() => {
+          setGrantModalOpen(false);
+          setSelectedStudentId(undefined);
+        }}
+        students={students.map((s) => ({
+          id: s.id,
+          full_name: s.full_name,
+          email: s.email,
+        }))}
+        courses={courses}
+        pendingPreEnrollments={pendingPreEnrollments}
+        preSelectedStudentId={selectedStudentId}
+        initialTab={modalTab}
+        onSuccess={() => {
+          router.refresh();
+        }}
+      />
+
+      {/* Per-Course Access & Tag Emails Manager */}
+      <CourseAccessManagerModal
+        isOpen={courseAccessModalOpen}
+        onClose={() => {
+          setCourseAccessModalOpen(false);
+          router.refresh();
+        }}
+        courses={courses}
+      />
     </div>
   );
 }

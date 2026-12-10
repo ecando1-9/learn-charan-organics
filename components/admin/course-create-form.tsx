@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import {
   CheckCircle2, Image as ImageIcon, IndianRupee,
-  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink
+  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
@@ -11,12 +11,16 @@ import type { Course } from "@/lib/types";
 import { notifyAllUsersNewCourse } from "@/app/actions/notifications";
 import { computeVariantEnhancements } from "@/lib/course-variants";
 import { parsePdfResources, CoursePdfResource } from "@/lib/course-pdfs";
+import { uploadImageAction } from "@/app/actions/cloudinary";
+import { formatISTDate } from "@/lib/course-data";
+import { shiftCourseOrderConflict } from "@/app/actions/courses";
 
 export type PdfMaterialItem = {
   id: string;
   title: string;
   url: string;
   description?: string;
+  size?: string;
 };
 
 export function parseInitialPdfs(rawPdfResources: any, fallbackPdfUrl?: string | null, courseTitle?: string): PdfMaterialItem[] {
@@ -26,6 +30,7 @@ export function parseInitialPdfs(rawPdfResources: any, fallbackPdfUrl?: string |
     title: p.title || `Formulation Material ${idx + 1}`,
     url: p.url,
     description: p.description || "",
+    size: p.size || "",
   }));
 }
 
@@ -72,7 +77,7 @@ const DEFAULT_VARIANTS: DurationVariantItem[] = [
 ];
 
 /* ─────────────────── ADD modal ─────────────────── */
-export function AddCourseModal() {
+export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: boolean }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
@@ -87,27 +92,44 @@ export function AddCourseModal() {
   const [thumbnailUrl, setThumbnailUrl] = useState("");
   const [description, setDescription] = useState("");
   const [sortOrder, setSortOrder] = useState("1");
+  const [availabilityStatus, setAvailabilityStatus] = useState<"available" | "upcoming">(
+    defaultUpcoming ? "upcoming" : "available"
+  );
+  const [launchDate, setLaunchDate] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
   function reset() {
     setTitle(""); setYoutubeUrl(""); setBunnyVideoId(""); setPdfUrl(""); setPdfMaterials([]);
     setIsFree(false); setPrice("199"); setPrice1Year(""); setVariants(DEFAULT_VARIANTS); setPublished(true);
-    setThumbnailUrl(""); setDescription(""); setSortOrder("1"); setMessage(null);
+    setThumbnailUrl(""); setDescription(""); setSortOrder("1");
+    setAvailabilityStatus(defaultUpcoming ? "upcoming" : "available");
+    setLaunchDate(""); setMessage(null);
   }
   function close() { setOpen(false); reset(); }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!title || (!youtubeUrl && !bunnyVideoId)) {
-      setMessage({ type: "error", text: "Course name and a video (YouTube link or Bunny Video ID) are required." });
+    if (!title.trim()) {
+      setMessage({ type: "error", text: "Course name is required." });
       return;
     }
+
+    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId) {
+      setMessage({ type: "error", text: "A video (YouTube link or Bunny Video ID) is required for available courses." });
+      return;
+    }
+
+    if (availabilityStatus === "upcoming" && !launchDate) {
+      setMessage({ type: "error", text: "Please set a course launch date for upcoming courses." });
+      return;
+    }
+
     setLoading(true); setMessage(null);
     const supabase = createClient();
     const courseSlug = slugify(title);
-    const videoId = youtubeUrl ? getYoutubeId(youtubeUrl) : "dummy";
-    const finalThumb = thumbnailUrl.trim() || (youtubeUrl ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : "");
+    const videoId = youtubeUrl ? getYoutubeId(youtubeUrl) : "";
+    const finalThumb = thumbnailUrl.trim() || (youtubeUrl && videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : "");
     const defaultVar = variants.find((v) => v.isDefault) || variants[0];
     const finalPrice = isFree ? 0 : (Number(defaultVar?.price) || Number(price) || 0);
     const oneYearVar = variants.find((v) => v.name.toLowerCase().includes("1 year") || v.name.toLowerCase().includes("12 month"));
@@ -135,12 +157,15 @@ export function AddCourseModal() {
       // Category upsert optional fallback
     }
 
+    const targetOrder = Number(sortOrder) || 1;
+    await shiftCourseOrderConflict(targetOrder, isFree);
+
     const basePayload: any = {
       category_id: categoryId,
       title,
       slug: courseSlug,
       description,
-      thumbnail_url: finalThumb,
+      thumbnail_url: finalThumb || null,
       youtube_url: youtubeUrl || null,
       pdf_url: primaryPdfUrl,
       pdf_resources: validPdfs,
@@ -148,18 +173,30 @@ export function AddCourseModal() {
       price_1year_inr: final1YearPrice,
       duration_variants: variantsPayload,
       published,
-      sort_order: Number(sortOrder) || 1,
+      sort_order: targetOrder,
+      availability_status: availabilityStatus,
+      launch_date: launchDate ? new Date(launchDate).toISOString() : null,
     };
 
     let course: any = null;
     let courseErr: any = null;
 
-    // Try upsert with duration_variants, pdf_resources, price_1year_inr, and is_free
+    // Try upsert with all modern columns, with defensive rollbacks if schema is transitioning
     let res = await supabase
       .from("lms_courses")
       .upsert({ ...basePayload, is_free: isFree }, { onConflict: "slug" })
       .select("id")
       .single();
+
+    if (res.error && (res.error.message.includes("availability_status") || res.error.message.includes("launch_date"))) {
+      delete basePayload.availability_status;
+      delete basePayload.launch_date;
+      res = await supabase
+        .from("lms_courses")
+        .upsert({ ...basePayload, is_free: isFree }, { onConflict: "slug" })
+        .select("id")
+        .single();
+    }
 
     if (res.error && res.error.message.includes("pdf_resources")) {
       delete basePayload.pdf_resources;
@@ -208,6 +245,7 @@ export function AddCourseModal() {
       return;
     }
 
+    // Create module and lesson container
     const { data: mod, error: modErr } = await supabase
       .from("lms_modules")
       .insert({ course_id: course.id, title: "Course Video", sort_order: 1 })
@@ -220,18 +258,18 @@ export function AddCourseModal() {
       .select("id").single();
     if (lesErr) { setMessage({ type: "error", text: lesErr.message }); setLoading(false); return; }
 
-    const videoPayload: any = {
-      lesson_id: lesson.id,
-      youtube_video_id: (youtubeUrl && videoId) ? videoId : "",
-      bunny_video_id: bunnyVideoId.trim() || null,
-    };
+    // If video is provided (optional for upcoming courses), insert it
+    if (youtubeUrl || bunnyVideoId) {
+      const videoPayload: any = {
+        lesson_id: lesson.id,
+        youtube_video_id: (youtubeUrl && videoId) ? videoId : "",
+        bunny_video_id: bunnyVideoId.trim() || null,
+      };
 
-    const { error: vidErr } = await supabase
-      .from("lms_videos")
-      .insert(videoPayload);
-    if (vidErr) { setMessage({ type: "error", text: vidErr.message }); setLoading(false); return; }
+      await supabase.from("lms_videos").insert(videoPayload);
+    }
 
-    // Insert all PDFs into lms_pdf_resources table
+    // Insert PDFs into lms_pdf_resources table
     if (validPdfs.length > 0) {
       for (const pdfItem of validPdfs) {
         await supabase.from("lms_pdf_resources").insert({
@@ -270,16 +308,20 @@ export function AddCourseModal() {
     <>
       <button
         onClick={() => setOpen(true)}
-        className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-bold text-white shadow-soft hover:bg-leaf transition active:scale-95"
+        className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-bold text-white shadow-soft hover:bg-leaf transition active:scale-95 cursor-pointer"
       >
-        <Plus size={18} /> New course
+        <Plus size={18} /> {defaultUpcoming ? "New Upcoming Course" : "New course"}
       </button>
 
       {open && (
         <CourseModal
-          title="Add New Course"
-          subtitle="Fill in the details — it will appear in the course catalog."
-          fields={{ title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree, price, price1Year, variants, published, thumbnailUrl, description, sortOrder }}
+          title={defaultUpcoming ? "Create Upcoming Course (Pre-Booking)" : "Add New Course"}
+          subtitle="Fill in the details — configure pricing, launch date, and videos."
+          fields={{
+            title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
+            price, price1Year, variants, published, thumbnailUrl, description,
+            sortOrder, availabilityStatus, launchDate,
+          }}
           setters={{
             setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
             setIsFree: (val: boolean) => {
@@ -288,11 +330,12 @@ export function AddCourseModal() {
               else if (price === "0") setPrice("199");
             },
             setPrice, setPrice1Year, setVariants,
-            setPublished, setThumbnailUrl, setDescription, setSortOrder
+            setPublished, setThumbnailUrl, setDescription, setSortOrder,
+            setAvailabilityStatus, setLaunchDate,
           }}
           loading={loading}
           message={message}
-          submitLabel="Add Course"
+          submitLabel={availabilityStatus === "upcoming" ? "Create Upcoming Course" : "Add Course"}
           onClose={close}
           onSubmit={handleSubmit}
         />
@@ -322,7 +365,7 @@ function parseInitialVariants(rawVariants: any, basePrice: number, price1Year?: 
   return items;
 }
 
-type EditableCourse = {
+export type EditableCourse = {
   id: string;
   slug: string;
   title: string;
@@ -337,6 +380,8 @@ type EditableCourse = {
   thumbnailUrl: string;
   description: string;
   sortOrder: number;
+  availabilityStatus?: "available" | "upcoming";
+  launchDate?: string | null;
 };
 
 export function EditCourseModal({ course, onDone }: { course: EditableCourse; onDone: () => void }) {
@@ -358,6 +403,12 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
   const [thumbnailUrl, setThumbnailUrl] = useState(course.thumbnailUrl);
   const [description, setDescription] = useState(course.description);
   const [sortOrder, setSortOrder] = useState(String(course.sortOrder));
+  const [availabilityStatus, setAvailabilityStatus] = useState<"available" | "upcoming">(
+    course.availabilityStatus || "available"
+  );
+  const [launchDate, setLaunchDate] = useState(
+    course.launchDate ? new Date(course.launchDate).toISOString().slice(0, 16) : ""
+  );
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -377,6 +428,8 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     setThumbnailUrl(course.thumbnailUrl);
     setDescription(course.description ?? "");
     setSortOrder(String(course.sortOrder ?? 1));
+    setAvailabilityStatus(course.availabilityStatus || "available");
+    setLaunchDate(course.launchDate ? new Date(course.launchDate).toISOString().slice(0, 16) : "");
     setMessage(null);
     setOpen(true);
   }, [course]);
@@ -389,10 +442,16 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!title || (!youtubeUrl && !bunnyVideoId)) {
-      setMessage({ type: "error", text: "Course name and a video (YouTube link or Bunny Video ID) are required." });
+    if (!title.trim()) {
+      setMessage({ type: "error", text: "Course name is required." });
       return;
     }
+
+    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId) {
+      setMessage({ type: "error", text: "A video (YouTube link or Bunny Video ID) is required for available courses." });
+      return;
+    }
+
     setLoading(true); setMessage(null);
     const supabase = createClient();
     const videoId = youtubeUrl ? getYoutubeId(youtubeUrl) : null;
@@ -413,105 +472,92 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     const validPdfs = pdfMaterials.filter((p) => p.url && p.url.trim().length > 0);
     const primaryPdfUrl = validPdfs[0]?.url || (pdfUrl.trim() || null);
 
+    const targetOrder = Number(sortOrder) || 1;
+    await shiftCourseOrderConflict(targetOrder, isFree, course.id);
+
     const baseUpdate: any = {
       title,
       description,
-      thumbnail_url: finalThumb,
+      thumbnail_url: finalThumb || null,
       youtube_url: youtubeUrl || null,
       pdf_url: primaryPdfUrl,
       pdf_resources: validPdfs,
       price_inr: finalPrice,
       price_1year_inr: final1YearPrice,
       duration_variants: variantsPayload,
+      is_free: isFree,
       published,
-      sort_order: Number(sortOrder) || 1,
+      sort_order: targetOrder,
+      availability_status: availabilityStatus,
+      launch_date: launchDate ? new Date(launchDate).toISOString() : null,
     };
 
-    // Update course row with fallback
-    let { error: courseErr } = await supabase
-      .from("lms_courses")
-      .update({ ...baseUpdate, is_free: isFree })
-      .eq("id", course.id);
+    let res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
 
-    if (courseErr && courseErr.message.includes("pdf_resources")) {
+    if (res.error && (res.error.message.includes("availability_status") || res.error.message.includes("launch_date"))) {
+      delete baseUpdate.availability_status;
+      delete baseUpdate.launch_date;
+      res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
+    }
+
+    if (res.error && res.error.message.includes("pdf_resources")) {
       delete baseUpdate.pdf_resources;
-      const res = await supabase
-        .from("lms_courses")
-        .update({ ...baseUpdate, is_free: isFree })
-        .eq("id", course.id);
-      courseErr = res.error;
+      res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
     }
 
-    if (courseErr && courseErr.message.includes("duration_variants")) {
+    if (res.error && res.error.message.includes("duration_variants")) {
       delete baseUpdate.duration_variants;
-      const res = await supabase
-        .from("lms_courses")
-        .update({ ...baseUpdate, is_free: isFree })
-        .eq("id", course.id);
-      courseErr = res.error;
+      res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
     }
 
-    if (courseErr && courseErr.message.includes("price_1year_inr")) {
+    if (res.error && res.error.message.includes("price_1year_inr")) {
       delete baseUpdate.price_1year_inr;
-      const res = await supabase
-        .from("lms_courses")
-        .update({ ...baseUpdate, is_free: isFree })
-        .eq("id", course.id);
-      courseErr = res.error;
+      res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
     }
 
-    if (courseErr && courseErr.message.includes("is_free")) {
-      delete baseUpdate.is_free;
-      const fallbackRes = await supabase
-        .from("lms_courses")
-        .update(baseUpdate)
-        .eq("id", course.id);
-      courseErr = fallbackRes.error;
+    if (res.error) {
+      setMessage({ type: "error", text: res.error.message });
+      setLoading(false);
+      return;
     }
 
-    if (courseErr) { setMessage({ type: "error", text: courseErr.message }); setLoading(false); return; }
-
-    // Find existing module & lesson for this course
+    // Update lesson and video
     const { data: existingModules } = await supabase
       .from("lms_modules")
       .select("id")
-      .eq("course_id", course.id);
+      .eq("course_id", course.id)
+      .order("sort_order", { ascending: true })
+      .limit(1);
 
-    const moduleIds = (existingModules ?? []).map((m) => m.id);
-    let targetModuleId: string | null = moduleIds[0] ?? null;
+    let targetModuleId = existingModules?.[0]?.id;
     let lessonId: string | null = null;
 
-    if (moduleIds.length > 0) {
+    if (targetModuleId) {
       const { data: existingLessons } = await supabase
         .from("lms_lessons")
         .select("id")
-        .in("module_id", moduleIds)
+        .eq("module_id", targetModuleId)
+        .order("sort_order", { ascending: true })
         .limit(1);
       lessonId = existingLessons?.[0]?.id ?? null;
-    }
-
-    if (!targetModuleId) {
-      const { data: newModule, error: modErr } = await supabase
+    } else {
+      const { data: newModule } = await supabase
         .from("lms_modules")
         .insert({ course_id: course.id, title: "Course Video", sort_order: 1 })
         .select("id").single();
-
-      if (modErr) { setMessage({ type: "error", text: modErr.message }); setLoading(false); return; }
-      targetModuleId = newModule.id;
+      if (newModule) targetModuleId = newModule.id;
     }
 
     if (!lessonId && targetModuleId) {
-      const { data: newLesson, error: lesErr } = await supabase
+      const { data: newLesson } = await supabase
         .from("lms_lessons")
         .insert({ module_id: targetModuleId, title, slug: "main-video", description, sort_order: 1, published: true })
         .select("id").single();
-
-      if (lesErr) { setMessage({ type: "error", text: lesErr.message }); setLoading(false); return; }
-      lessonId = newLesson.id;
+      if (newLesson) lessonId = newLesson.id;
     }
 
-    // Upsert video
-    if (lessonId) {
+    // Upsert video if provided
+    if (lessonId && (youtubeUrl || bunnyVideoId)) {
       const { data: existingVideo } = await supabase
         .from("lms_videos")
         .select("id")
@@ -524,16 +570,13 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       };
 
       if (existingVideo) {
-        await supabase.from("lms_videos")
-          .update(videoPayload)
-          .eq("lesson_id", lessonId);
+        await supabase.from("lms_videos").update(videoPayload).eq("lesson_id", lessonId);
       } else {
-        await supabase.from("lms_videos")
-          .insert({ lesson_id: lessonId, ...videoPayload });
+        await supabase.from("lms_videos").insert({ lesson_id: lessonId, ...videoPayload });
       }
     }
 
-    // Upsert PDF resources to lms_pdf_resources table
+    // Upsert PDF resources
     if (lessonId) {
       await supabase.from("lms_pdf_resources").delete().eq("course_id", course.id);
       if (validPdfs.length > 0) {
@@ -571,13 +614,35 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     window.location.reload();
   }
 
+  // Quick action: Publish an upcoming course directly to Available Now
+  async function handlePublishImmediately() {
+    if (!confirm(`Publish "${course.title}" now as Available Now for all students?`)) return;
+    setLoading(true);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("lms_courses")
+      .update({ availability_status: "available", published: true })
+      .eq("id", course.id);
+
+    setLoading(false);
+    if (error) {
+      alert("Failed to publish: " + error.message);
+    } else {
+      window.location.reload();
+    }
+  }
+
   if (!open) return null;
 
   return (
     <CourseModal
       title="Edit Course"
-      subtitle="Update the course details below. Changes apply immediately."
-      fields={{ title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree, price, price1Year, variants, published, thumbnailUrl, description, sortOrder }}
+      subtitle="Update course details, launch dates, videos, and pricing below."
+      fields={{
+        title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
+        price, price1Year, variants, published, thumbnailUrl, description,
+        sortOrder, availabilityStatus, launchDate,
+      }}
       setters={{
         setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
         setIsFree: (val: boolean) => {
@@ -586,7 +651,8 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
           else if (price === "0") setPrice("199");
         },
         setPrice, setPrice1Year, setVariants,
-        setPublished, setThumbnailUrl, setDescription, setSortOrder
+        setPublished, setThumbnailUrl, setDescription, setSortOrder,
+        setAvailabilityStatus, setLaunchDate,
       }}
       loading={loading}
       message={message}
@@ -594,15 +660,27 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       onClose={close}
       onSubmit={handleSubmit}
       extraFooter={
-        <button
-          type="button"
-          onClick={handleDelete}
-          disabled={deleting}
-          className="inline-flex items-center gap-1.5 rounded-full border border-red-200 dark:border-red-800 px-4 py-2 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition disabled:opacity-50"
-        >
-          {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-          Delete course
-        </button>
+        <div className="flex items-center gap-2">
+          {availabilityStatus === "upcoming" && (
+            <button
+              type="button"
+              onClick={handlePublishImmediately}
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-black text-white shadow-sm transition cursor-pointer"
+              title="Change availability to Available Now immediately"
+            >
+              <CheckCircle2 size={13} /> Publish Now
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDelete}
+            disabled={deleting}
+            className="inline-flex items-center gap-1.5 rounded-full border border-red-200 dark:border-red-800 px-4 py-2 text-xs font-bold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition disabled:opacity-50 cursor-pointer"
+          >
+            {deleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+            Delete course
+          </button>
+        </div>
       }
     />
   );
@@ -619,6 +697,8 @@ function CourseModal({
     pdfMaterials: PdfMaterialItem[];
     isFree: boolean; price: string; price1Year: string; variants: DurationVariantItem[]; published: boolean; thumbnailUrl: string;
     description: string; sortOrder: string;
+    availabilityStatus: "available" | "upcoming";
+    launchDate: string;
   };
   setters: {
     setTitle: (v: string) => void;
@@ -634,6 +714,8 @@ function CourseModal({
     setThumbnailUrl: (v: string) => void;
     setDescription: (v: string) => void;
     setSortOrder: (v: string) => void;
+    setAvailabilityStatus: (v: "available" | "upcoming") => void;
+    setLaunchDate: (v: string) => void;
   };
   loading: boolean;
   message: { type: "success" | "error"; text: string } | null;
@@ -643,60 +725,97 @@ function CourseModal({
   extraFooter?: React.ReactNode;
 }) {
   const [uploadingPdf, setUploadingPdf] = useState(false);
+  const [uploadingThumb, setUploadingThumb] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleThumbnailUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingThumb(true);
+    setUploadError(null);
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("folder", "courses");
+
+    const res = await uploadImageAction(formData);
+    setUploadingThumb(false);
+
+    if (res.success && res.url) {
+      setters.setThumbnailUrl(res.url);
+    } else {
+      setUploadError(res.error || "Failed to upload thumbnail to Cloudinary.");
+    }
+  }
 
   async function handlePdfUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = e.target.files;
     if (!files || files.length === 0) return;
+
     setUploadingPdf(true);
     setUploadError(null);
-    try {
-      const newItems: PdfMaterialItem[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-          continue;
-        }
-        const fd = new FormData();
-        fd.append("file", file);
-        const res = await fetch("/api/community/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok || data.error) {
-          throw new Error(data.error || `Failed to upload ${file.name}`);
-        }
-        const cleanTitle = file.name
-          .replace(/\.pdf$/i, "")
-          .replace(/[-_]/g, " ")
-          .trim();
-        newItems.push({
-          id: `pdf_${Date.now()}_${i}`,
-          title: cleanTitle ? (cleanTitle.charAt(0).toUpperCase() + cleanTitle.slice(1)) : "Course Formulation Guide",
-          url: data.url,
-          description: "",
+    const uploadedItems: PdfMaterialItem[] = [];
+    const errors: string[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      try {
+        const formData = new FormData();
+        formData.append("file", file);
+
+        const response = await fetch("/api/community/upload", {
+          method: "POST",
+          body: formData,
         });
+
+        const data = await response.json();
+        if (!response.ok || data.error) {
+          throw new Error(data.error || `Upload failed with status ${response.status}`);
+        }
+
+        const fileUrl = data.url || data.fileUrl;
+        if (fileUrl) {
+          const rawName = file.name.replace(/\.[^/.]+$/, "");
+          const cleanName = rawName.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+          const sizeKb = file.size ? `${(file.size / 1024).toFixed(0)} KB` : undefined;
+          uploadedItems.push({
+            id: `pdf_up_${Date.now()}_${i}`,
+            title: cleanName || "Formulation Document",
+            url: fileUrl,
+            description: "",
+            size: sizeKb,
+          });
+        } else {
+          throw new Error("No URL returned from upload response");
+        }
+      } catch (err: any) {
+        errors.push(`${file.name}: ${err?.message || "Upload error"}`);
       }
-      if (newItems.length === 0) {
-        throw new Error("No valid PDF files were selected.");
-      }
-      const updated = [...fields.pdfMaterials, ...newItems];
-      setters.setPdfMaterials(updated);
-      if (!fields.pdfUrl && updated.length > 0) {
-        setters.setPdfUrl(updated[0].url);
-      }
-    } catch (err: any) {
-      setUploadError(err.message || "Failed to upload PDF file");
-    } finally {
-      setUploadingPdf(false);
-      e.target.value = "";
     }
+
+    if (errors.length > 0) {
+      setUploadError(`Upload issue: ${errors.join("; ")}`);
+    }
+
+    if (uploadedItems.length > 0) {
+      const merged = [...fields.pdfMaterials, ...uploadedItems];
+      setters.setPdfMaterials(merged);
+      if (!fields.pdfUrl) {
+        setters.setPdfUrl(merged[0]?.url || "");
+      }
+    }
+    setUploadingPdf(false);
+    e.target.value = "";
   }
 
-  function addEmptyPdfItem(presetTitle = "") {
+  function addEmptyPdfItem(presetTitle?: string) {
     const next: PdfMaterialItem[] = [
       ...fields.pdfMaterials,
       {
-        id: `pdf_${Date.now()}`,
-        title: presetTitle || `Material #${fields.pdfMaterials.length + 1}`,
+        id: `pdf_manual_${Date.now()}`,
+        title: presetTitle || "New Formulation Notes",
         url: "",
         description: "",
       },
@@ -732,6 +851,8 @@ function CourseModal({
     return computeVariantEnhancements(list);
   }, [fields.variants]);
 
+  const isUpcoming = fields.availabilityStatus === "upcoming";
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
@@ -739,7 +860,7 @@ function CourseModal({
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div
-        className="w-full max-w-lg rounded-[2rem] bg-white shadow-2xl dark:bg-[#0e1f18] max-h-[95vh] flex flex-col border border-forest/10 dark:border-white/10"
+        className="w-full max-w-xl rounded-[2.5rem] bg-white shadow-2xl dark:bg-[#0e1f18] max-h-[95vh] flex flex-col border border-forest/10 dark:border-white/10"
         onKeyDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -750,7 +871,7 @@ function CourseModal({
           </div>
           <button
             onClick={onClose}
-            className="grid size-9 place-items-center rounded-full bg-forest/5 hover:bg-forest/10 transition dark:bg-white/10"
+            className="grid size-9 place-items-center rounded-full bg-forest/5 hover:bg-forest/10 transition dark:bg-white/10 cursor-pointer"
           >
             <X size={18} />
           </button>
@@ -761,15 +882,98 @@ function CourseModal({
 
           {/* Thumbnail preview */}
           {previewThumb && (
-            <div className="rounded-2xl overflow-hidden border border-forest/10 dark:border-white/10 aspect-video bg-black/5">
+            <div className="rounded-2xl overflow-hidden border border-forest/10 dark:border-white/10 aspect-video bg-black/5 relative">
               <img
                 src={previewThumb}
                 alt="Thumbnail preview"
                 className="w-full h-full object-cover"
                 onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
               />
+              {isUpcoming && (
+                <div className="absolute top-2.5 left-2.5 rounded-full bg-amber-500 text-white text-[10px] font-black px-3 py-1 shadow-md flex items-center gap-1">
+                  <Sparkles size={11} /> Pre-Booking Open
+                </div>
+              )}
             </div>
           )}
+
+          {/* 1. COURSE AVAILABILITY SELECTOR */}
+          <div className="rounded-2xl bg-linen p-4 dark:bg-white/5 border border-forest/10 dark:border-white/10 space-y-3">
+            <div>
+              <p className="text-xs font-bold text-forest dark:text-cream uppercase tracking-wide">
+                Course Availability &amp; Access Status *
+              </p>
+              <p className="text-[11px] text-ink/55 dark:text-cream/55 mt-0.5">
+                Choose whether this course is already available for video viewing, or an upcoming course for pre-booking.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setters.setAvailabilityStatus("available")}
+                className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer ${
+                  fields.availabilityStatus === "available"
+                    ? "border-emerald-600 bg-emerald-500/10 text-forest dark:text-cream dark:border-emerald-500 ring-2 ring-emerald-500/20"
+                    : "border-forest/15 hover:bg-forest/5 dark:border-white/10"
+                }`}
+              >
+                <div className={`size-4 rounded-full border-2 mt-0.5 shrink-0 grid place-items-center ${
+                  fields.availabilityStatus === "available" ? "border-emerald-600 bg-emerald-600" : "border-gray-400"
+                }`}>
+                  {fields.availabilityStatus === "available" && <div className="size-1.5 rounded-full bg-white" />}
+                </div>
+                <div>
+                  <span className="text-xs font-black block">Available Now</span>
+                  <span className="text-[10px] text-ink/50 dark:text-cream/50 leading-tight block">
+                    Immediate video streaming upon payment
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setters.setAvailabilityStatus("upcoming")}
+                className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition cursor-pointer ${
+                  fields.availabilityStatus === "upcoming"
+                    ? "border-amber-500 bg-amber-500/15 text-forest dark:text-cream dark:border-amber-400 ring-2 ring-amber-500/20"
+                    : "border-forest/15 hover:bg-forest/5 dark:border-white/10"
+                }`}
+              >
+                <div className={`size-4 rounded-full border-2 mt-0.5 shrink-0 grid place-items-center ${
+                  fields.availabilityStatus === "upcoming" ? "border-amber-500 bg-amber-500" : "border-gray-400"
+                }`}>
+                  {fields.availabilityStatus === "upcoming" && <div className="size-1.5 rounded-full bg-white" />}
+                </div>
+                <div>
+                  <span className="text-xs font-black text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                    <Sparkles size={12} /> Upcoming (Pre-Booking)
+                  </span>
+                  <span className="text-[10px] text-ink/50 dark:text-cream/50 leading-tight block">
+                    Payment open. Video upload optional.
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            {fields.availabilityStatus === "upcoming" && (
+              <div className="pt-2 border-t border-forest/10 dark:border-white/10 space-y-2 animate-in fade-in">
+                <label className="block text-xs font-bold text-amber-800 dark:text-amber-300">
+                  Course Launch Date / Available From (IST) *
+                </label>
+                <input
+                  type="datetime-local"
+                  required={fields.availabilityStatus === "upcoming"}
+                  value={fields.launchDate}
+                  onChange={(e) => setters.setLaunchDate(e.target.value)}
+                  className={standaloneCls}
+                />
+                <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                  ⚡ Enrolled students will automatically gain video access once this launch date arrives. You can upload videos now or later.
+                </p>
+              </div>
+            )}
+          </div>
 
           <Field label="Course Name *">
             <input
@@ -824,7 +1028,11 @@ function CourseModal({
             </label>
           </div>
 
-          <Field label="Bunny Stream Video ID (Recommended)" hint="Found in Bunny Stream dashboard under Video ID. Priority streaming.">
+          {/* Video fields — Optional when Upcoming Course */}
+          <Field
+            label={isUpcoming ? "Bunny Stream Video ID (Optional for Upcoming Course)" : "Bunny Stream Video ID (Recommended)"}
+            hint={isUpcoming ? "Optional now. You can upload or link the video later before launch." : "Found in Bunny Stream dashboard under Video ID. Priority streaming."}
+          >
             <div className={wrapCls}>
               <span className="shrink-0 text-sm font-black text-amber-500">🐰</span>
               <input
@@ -836,7 +1044,10 @@ function CourseModal({
             </div>
           </Field>
 
-          <Field label="YouTube Link (Fallback / Alternative)">
+          <Field
+            label={isUpcoming ? "YouTube Link (Optional for Upcoming Course)" : "YouTube Link (Fallback / Alternative)"}
+            hint={isUpcoming ? "Optional for upcoming course. Leave blank if video not ready." : undefined}
+          >
             <div className={wrapCls}>
               <Youtube size={17} className="shrink-0 text-red-500" />
               <input
@@ -848,18 +1059,50 @@ function CourseModal({
             </div>
           </Field>
 
+          {/* Thumbnail with Cloudinary Upload */}
           <Field
-            label="Custom Thumbnail URL (optional)"
-            hint="Leave empty to auto-use the YouTube thumbnail."
+            label="Course Thumbnail (URL or Upload)"
+            hint="Upload promotional cover image directly to Cloudinary or paste an image URL."
           >
-            <div className={wrapCls}>
-              <ImageIcon size={17} className="shrink-0 text-leaf" />
-              <input
-                value={fields.thumbnailUrl}
-                onChange={(e) => setters.setThumbnailUrl(e.target.value)}
-                placeholder="https://example.com/image.jpg"
-                className={inputCls}
-              />
+            <div className="space-y-2">
+              <div className={wrapCls}>
+                <ImageIcon size={17} className="shrink-0 text-leaf" />
+                <input
+                  value={fields.thumbnailUrl}
+                  onChange={(e) => setters.setThumbnailUrl(e.target.value)}
+                  placeholder="https://example.com/image.jpg"
+                  className={inputCls}
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
+                  className="hidden"
+                  onChange={handleThumbnailUpload}
+                  disabled={uploadingThumb}
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingThumb}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-forest/15 dark:border-white/15 px-3 py-1.5 text-xs font-bold bg-linen hover:bg-forest/10 dark:bg-white/10 text-forest dark:text-cream transition cursor-pointer disabled:opacity-50"
+                >
+                  {uploadingThumb ? <Loader2 size={13} className="animate-spin text-leaf" /> : <Upload size={13} className="text-leaf" />}
+                  {uploadingThumb ? "Uploading to Cloudinary..." : "Upload Cover to Cloudinary"}
+                </button>
+                {fields.thumbnailUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setters.setThumbnailUrl("")}
+                    className="text-xs text-red-500 hover:underline cursor-pointer"
+                  >
+                    Clear thumbnail
+                  </button>
+                )}
+              </div>
             </div>
           </Field>
 
@@ -872,7 +1115,7 @@ function CourseModal({
                   Course PDF Materials & Guides ({fields.pdfMaterials.length})
                 </label>
                 <p className="text-[11px] text-ink/55 dark:text-cream/55">
-                  Attach multiple formulation recipe sheets, ingredient source lists, or safety guides. Only enrolled students can download them.
+                  Attach formulation sheets, ingredient source lists, or safety guides. Only enrolled students can download them.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -899,7 +1142,7 @@ function CourseModal({
                 <button
                   type="button"
                   onClick={() => addEmptyPdfItem()}
-                  className="inline-flex items-center gap-1 rounded-xl bg-forest/10 hover:bg-forest/15 text-forest dark:bg-white/10 dark:text-cream px-3 py-1.5 text-xs font-bold transition"
+                  className="inline-flex items-center gap-1 rounded-xl bg-forest/10 hover:bg-forest/15 text-forest dark:bg-white/10 dark:text-cream px-3 py-1.5 text-xs font-bold transition cursor-pointer"
                 >
                   <Plus size={13} /> Add Link
                 </button>
@@ -925,7 +1168,7 @@ function CourseModal({
                   key={preset}
                   type="button"
                   onClick={() => addEmptyPdfItem(preset)}
-                  className="rounded-lg border border-forest/15 bg-white dark:bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-forest dark:text-cream hover:border-leaf/50 hover:text-leaf transition"
+                  className="rounded-lg border border-forest/15 bg-white dark:bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-forest dark:text-cream hover:border-leaf/50 hover:text-leaf transition cursor-pointer"
                 >
                   + {preset}
                 </button>
@@ -956,11 +1199,16 @@ function CourseModal({
                         <input
                           value={item.title}
                           onChange={(e) => updatePdfItem(idx, { title: e.target.value })}
-                          placeholder="Document Title (e.g. Recipe Notes)"
+                          placeholder="PDF Name / Download Label (e.g. Formulation Recipe Notes)"
                           className="flex-1 bg-transparent text-xs font-bold text-forest dark:text-cream outline-none placeholder:text-ink/30"
                         />
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {item.size && (
+                          <span className="text-[10px] text-ink/50 dark:text-cream/50 font-mono px-1.5 py-0.5 rounded bg-forest/5 dark:bg-white/5">
+                            {item.size}
+                          </span>
+                        )}
                         {item.url && (
                           <a
                             href={`/api/community/download?url=${encodeURIComponent(item.url)}&name=${encodeURIComponent(item.title || "document")}&view=true`}
@@ -975,7 +1223,7 @@ function CourseModal({
                         <button
                           type="button"
                           onClick={() => removePdfItem(idx)}
-                          className="text-ink/40 hover:text-red-600 transition p-1"
+                          className="text-ink/40 hover:text-red-600 transition p-1 cursor-pointer"
                           title="Remove PDF"
                         >
                           <Trash2 size={13} />
@@ -1014,10 +1262,10 @@ function CourseModal({
                 <div>
                   <label className="text-xs font-bold text-forest dark:text-cream uppercase tracking-wide flex items-center gap-1.5">
                     <Clock size={14} className="text-leaf" />
-                    Access Duration & Pricing Variants
+                    Access Duration &amp; Pricing Variants
                   </label>
                   <p className="text-[11px] text-ink/55 dark:text-cream/55">
-                    Add flexible duration plans (e.g. 3 Months, 6 Months, 1 Year, Lifetime). Students can choose from these options.
+                    {isUpcoming ? "Configure pre-booking fee for each access duration." : "Add flexible duration plans (e.g. 6 Months, 1 Year)."}
                   </p>
                 </div>
                 <button
@@ -1029,7 +1277,7 @@ function CourseModal({
                       { id: newId, name: "Custom Access", price: "249", isDefault: false },
                     ]);
                   }}
-                  className="inline-flex items-center gap-1 self-start sm:self-auto rounded-xl bg-forest/10 hover:bg-forest/15 text-forest dark:bg-white/10 dark:text-cream px-3 py-1.5 text-xs font-bold transition"
+                  className="inline-flex items-center gap-1 self-start sm:self-auto rounded-xl bg-forest/10 hover:bg-forest/15 text-forest dark:bg-white/10 dark:text-cream px-3 py-1.5 text-xs font-bold transition cursor-pointer"
                 >
                   <Plus size={13} /> Add Variant
                 </button>
@@ -1054,7 +1302,7 @@ function CourseModal({
                         { id: `var_${Date.now()}`, name: preset.name, price: preset.price, isDefault: false },
                       ]);
                     }}
-                    className="rounded-lg border border-forest/15 bg-white dark:bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-forest dark:text-cream hover:border-leaf/50 hover:text-leaf transition"
+                    className="rounded-lg border border-forest/15 bg-white dark:bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-forest dark:text-cream hover:border-leaf/50 hover:text-leaf transition cursor-pointer"
                   >
                     + {preset.name}
                   </button>
@@ -1134,7 +1382,7 @@ function CourseModal({
                           }));
                           setters.setVariants(next);
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition shrink-0 ${
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-bold transition shrink-0 cursor-pointer ${
                           v.isDefault
                             ? "bg-leaf text-white"
                             : "bg-forest/5 text-ink/50 hover:bg-forest/10 dark:bg-white/10 dark:text-cream/60"
@@ -1155,7 +1403,7 @@ function CourseModal({
                             }
                             setters.setVariants(next);
                           }}
-                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition shrink-0"
+                          className="p-1.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg transition shrink-0 cursor-pointer"
                         >
                           <Trash2 size={13} />
                         </button>
@@ -1175,7 +1423,7 @@ function CourseModal({
                       .filter((v) => v.savingsLabel)
                       .map((v) => `"${v.name} (${v.savingsLabel})"`)
                       .join(", ")}{" "}
-                    encouraging them to buy longer access.
+                    encouraging them to pre-book longer access.
                   </span>
                 </div>
               )}
@@ -1204,7 +1452,7 @@ function CourseModal({
               value={fields.description}
               onChange={(e) => setters.setDescription(e.target.value)}
               rows={3}
-              placeholder="What will students learn in this course?"
+              placeholder="What will students learn in this formulation course?"
               className="w-full rounded-2xl border border-forest/15 bg-linen px-4 py-3 text-sm outline-none focus:border-leaf transition resize-none dark:bg-white/5 dark:border-white/15 dark:text-cream dark:placeholder:text-cream/40"
             />
           </Field>
@@ -1225,14 +1473,14 @@ function CourseModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-full border border-forest/15 py-3 text-sm font-bold text-forest hover:bg-forest/5 transition dark:border-white/15 dark:text-cream"
+              className="flex-1 rounded-full border border-forest/15 py-3 text-sm font-bold text-forest hover:bg-forest/5 transition dark:border-white/15 dark:text-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={loading}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-forest py-3 text-sm font-bold text-white hover:bg-leaf transition disabled:opacity-60"
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-forest py-3 text-sm font-bold text-white hover:bg-leaf transition disabled:opacity-60 cursor-pointer"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}
               {loading ? "Saving…" : submitLabel}

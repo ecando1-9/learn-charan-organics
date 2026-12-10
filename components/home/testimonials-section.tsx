@@ -1,145 +1,253 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Star, Plus, X, MessageSquareHeart, CheckCircle2, Sparkles, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { useEffect, useState, useRef } from "react";
+import Link from "next/link";
+import {
+  Star, Plus, X, MessageSquareHeart, CheckCircle2, Sparkles, ChevronLeft,
+  ChevronRight, Loader2, Upload, ArrowRight
+} from "lucide-react";
 import {
   getTestimonialReviews,
   submitTestimonialReview,
-  StudentReview,
+  type StudentReview,
+  type ReviewImage,
 } from "@/app/actions/testimonials";
+import { uploadImageAction } from "@/app/actions/cloudinary";
 
-export function TestimonialsSection() {
-  const [list, setList] = useState<StudentReview[]>([]);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
-  const [loading, setLoading] = useState(true);
+interface TestimonialsSectionProps {
+  initialReviews?: StudentReview[];
+}
+
+export function TestimonialsSection({ initialReviews = [] }: TestimonialsSectionProps) {
+  const [list, setList] = useState<StudentReview[]>(initialReviews);
+  const [loading, setLoading] = useState(initialReviews.length === 0);
   const [showModal, setShowModal] = useState(false);
+  const [activeImageModal, setActiveImageModal] = useState<string | null>(null);
+
+  // Form states
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [quote, setQuote] = useState("");
   const [rating, setRating] = useState(5);
+  const [uploadedImages, setUploadedImages] = useState<ReviewImage[]>([]);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadReviews();
-  }, []);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  // 3-SECOND AUTO-ROTATING LOOP
   useEffect(() => {
-    if (list.length <= 1 || isPaused) return;
-    const timer = setInterval(() => {
-      setActiveIndex((prev) => (prev + 1) % list.length);
-    }, 3000);
-    return () => clearInterval(timer);
-  }, [list.length, isPaused]);
+    // Only load via action if initialReviews wasn't pre-populated by SSR
+    if (initialReviews.length === 0) {
+      loadReviews();
+    }
+  }, [initialReviews]);
 
   async function loadReviews() {
-    setLoading(true);
-    const reviews = await getTestimonialReviews();
-    setList(reviews);
-    setLoading(false);
+    try {
+      setLoading(true);
+      const reviews = await getTestimonialReviews();
+      if (Array.isArray(reviews)) {
+        setList(reviews);
+      }
+    } catch (err: any) {
+      console.warn("[TestimonialsSection] Could not load reviews:", err);
+    } finally {
+      setLoading(false);
+    }
   }
 
-  function nextReview() {
-    if (list.length <= 1) return;
-    setActiveIndex((prev) => (prev + 1) % list.length);
+  function scroll(direction: "left" | "right") {
+    if (!scrollContainerRef.current) return;
+    const { scrollLeft, clientWidth } = scrollContainerRef.current;
+    const scrollAmount = clientWidth * 0.75;
+    scrollContainerRef.current.scrollTo({
+      left: direction === "left" ? scrollLeft - scrollAmount : scrollLeft + scrollAmount,
+      behavior: "smooth",
+    });
   }
 
-  function prevReview() {
-    if (list.length <= 1) return;
-    setActiveIndex((prev) => (prev - 1 + list.length) % list.length);
+  async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    if (uploadedImages.length + files.length > 5) {
+      setErrorMsg("You can upload a maximum of 5 photos.");
+      return;
+    }
+
+    setUploadingImage(true);
+    setErrorMsg(null);
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        if (file.size > 5 * 1024 * 1024) {
+          setErrorMsg("Each image must be under 5MB.");
+          continue;
+        }
+
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("folder", "reviews");
+
+        const res = await uploadImageAction(formData);
+        if (res.success && res.url) {
+          setUploadedImages((prev) => [
+            ...prev,
+            { url: res.url!, publicId: res.publicId },
+          ]);
+        } else {
+          setErrorMsg(res.error || "Failed to upload image");
+        }
+      }
+    } catch (err: any) {
+      const msg = typeof err === "string" ? err : err?.message || "Upload failed";
+      setErrorMsg(msg);
+    } finally {
+      setUploadingImage(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }
+
+  function removeUploadedImage(index: number) {
+    setUploadedImages((prev) => prev.filter((_, i) => i !== index));
   }
 
   async function handleAddReview(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim() || !quote.trim()) return;
+    if (!name.trim() || !quote.trim()) {
+      setErrorMsg("Please fill in your name and review feedback.");
+      return;
+    }
 
     setIsSubmitting(true);
     setErrorMsg(null);
 
-    const res = await submitTestimonialReview(name, role, quote, rating);
-    setIsSubmitting(false);
-
-    if (res.error) {
-      setErrorMsg(res.error);
-    } else {
-      const initials = name
-        .trim()
-        .split(" ")
-        .map((n) => n[0])
-        .join("")
-        .substring(0, 2)
-        .toUpperCase();
-
-      const newItem: StudentReview = {
-        name: name.trim(),
-        role: role.trim() || "Student Maker",
-        quote: quote.trim(),
-        avatar: initials || "ST",
+    try {
+      const res = await submitTestimonialReview(
+        name,
+        role,
+        quote,
         rating,
-        isNew: true,
-      };
+        undefined,
+        undefined,
+        uploadedImages
+      );
 
-      setList((prev) => [newItem, ...prev]);
-      setActiveIndex(0);
-      setSuccessMsg("Thank you! Your review has been published. 🎉");
+      if (res?.error) {
+        setErrorMsg(res.error);
+      } else {
+        const initials = name
+          .trim()
+          .split(" ")
+          .map((n) => n[0])
+          .filter(Boolean)
+          .join("")
+          .substring(0, 2)
+          .toUpperCase();
 
-      setTimeout(() => {
-        setSuccessMsg(null);
-        setShowModal(false);
-        setName("");
-        setRole("");
-        setQuote("");
-        setRating(5);
-      }, 1600);
+        const newItem: StudentReview = {
+          name: name.trim(),
+          role: role.trim() || "Student Maker",
+          quote: quote.trim(),
+          avatar: initials || "ST",
+          rating,
+          images: uploadedImages,
+          isNew: true,
+        };
+
+        setList((prev) => [newItem, ...prev]);
+        setSuccessMsg(res?.message || "Thank you! Your review has been submitted. 🎉");
+
+        setTimeout(() => {
+          setSuccessMsg(null);
+          setShowModal(false);
+          setName("");
+          setRole("");
+          setQuote("");
+          setRating(5);
+          setUploadedImages([]);
+        }, 1600);
+      }
+    } catch (err: any) {
+      const msg = typeof err === "string" ? err : err?.message || "Failed to submit review. Please try again.";
+      setErrorMsg(msg);
+    } finally {
+      setIsSubmitting(false);
     }
   }
 
-  // Get active items to display (responsive sliding window)
-  const getVisibleCards = () => {
-    if (list.length === 0) return [];
-    if (list.length === 1) return [list[0]];
-    if (list.length === 2) {
-      return [list[activeIndex % 2], list[(activeIndex + 1) % 2]];
-    }
-    // 3 or more: show 3 items starting from activeIndex
-    return [
-      list[activeIndex % list.length],
-      list[(activeIndex + 1) % list.length],
-      list[(activeIndex + 2) % list.length],
-    ];
-  };
-
-  const visibleReviews = getVisibleCards();
-
   return (
-    <section className="bg-forest text-cream py-8 sm:py-10 my-6 rounded-2xl sm:rounded-[2rem] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Header with Title & Add Review Button */}
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 mb-6 border-b border-white/10 pb-4">
-        <div className="text-center sm:text-left">
-          <p className="text-[11px] font-bold uppercase tracking-widest text-emerald-400">Student & Maker Feedback</p>
-          <h2 className="text-xl sm:text-2xl font-black text-white mt-0.5">What Our Makers Say</h2>
+    <section className="bg-forest text-cream py-10 sm:py-16 my-8 rounded-2xl sm:rounded-[2.5rem] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative overflow-hidden shadow-2xl border border-emerald-500/20">
+      {/* Background Accent */}
+      <div className="absolute -right-20 -top-20 size-80 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
+      <div className="absolute -left-20 -bottom-20 size-80 rounded-full bg-leaf/10 blur-3xl pointer-events-none" />
+
+      {/* Header with Title, Controls & Add Review Button */}
+      <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-end justify-between gap-4 mb-8 border-b border-white/10 pb-5">
+        <div>
+          <p className="text-[11px] font-black uppercase tracking-widest text-emerald-400 flex items-center gap-1.5">
+            <Sparkles size={13} /> Verified Student & Maker Feedback
+          </p>
+          <h2 className="text-2xl sm:text-4xl font-black text-white mt-1">
+            Student Reviews & Results
+          </h2>
+          <p className="text-xs sm:text-sm text-cream/70 mt-1 max-w-xl">
+            Real formulation pictures and reviews from creators who learned natural soap, haircare, and cosmetic formulation.
+          </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowModal(true)}
-          className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 text-xs font-black shadow-lg transition-transform hover:scale-105 shrink-0 cursor-pointer"
-        >
-          <Plus size={15} /> Add Your Review
-        </button>
+        <div className="flex items-center gap-2.5 self-stretch sm:self-auto justify-between sm:justify-end">
+          {list.length > 3 && (
+            <div className="hidden sm:flex items-center gap-1.5 mr-2">
+              <button
+                type="button"
+                onClick={() => scroll("left")}
+                aria-label="Previous reviews"
+                className="grid size-9 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 transition active:scale-95 border border-white/10 cursor-pointer"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => scroll("right")}
+                aria-label="Next reviews"
+                className="grid size-9 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 transition active:scale-95 border border-white/10 cursor-pointer"
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          )}
+
+          <Link
+            href="/testimonials"
+            className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 text-cream px-3.5 py-2 text-xs font-bold transition border border-white/10"
+          >
+            <span>View All</span>
+            <ArrowRight size={13} />
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setShowModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-4 py-2 text-xs font-black shadow-lg transition active:scale-95 cursor-pointer"
+          >
+            <Plus size={15} /> Add Review
+          </button>
+        </div>
       </div>
 
-      {/* 3-Second Looping Reviews Display */}
+      {/* Main Reviews Track */}
       {loading ? (
-        <div className="flex items-center justify-center gap-2 py-10 text-xs text-cream/60">
-          <Loader2 size={16} className="animate-spin text-emerald-400" />
+        <div className="flex items-center justify-center gap-2 py-16 text-xs text-cream/60">
+          <Loader2 size={18} className="animate-spin text-emerald-400" />
           <span>Loading verified student reviews...</span>
         </div>
       ) : list.length === 0 ? (
-        <div className="py-10 text-center space-y-3">
+        <div className="py-12 text-center space-y-3">
           <div className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-500/10 text-emerald-400">
             <MessageSquareHeart size={22} />
           </div>
@@ -147,129 +255,146 @@ export function TestimonialsSection() {
             Be the first to share your learning experience!
           </h3>
           <p className="text-xs text-cream/70 max-w-md mx-auto leading-relaxed">
-            Have you completed a formulation class? Share your practical experience, batch recipes, and product results to inspire fellow makers.
+            Have you completed a formulation class? Share your batch photos, feedback, and product results to inspire fellow makers.
           </p>
           <div className="pt-2">
             <button
               type="button"
               onClick={() => setShowModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2.5 text-xs font-black shadow-lg transition-transform hover:scale-105 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white px-5 py-2.5 text-xs font-black shadow-lg transition active:scale-95 cursor-pointer"
             >
               <Plus size={14} /> Add the First Review
             </button>
           </div>
         </div>
       ) : (
-        <div
-          className="relative group px-1 sm:px-2 py-1"
-          onMouseEnter={() => setIsPaused(true)}
-          onMouseLeave={() => setIsPaused(false)}
-        >
-          {/* Card Grid with Smooth Animation */}
+        <div className="relative">
           <div
-            className={`grid gap-4 sm:gap-6 ${
-              visibleReviews.length === 1
-                ? "max-w-md mx-auto"
-                : visibleReviews.length === 2
-                ? "sm:grid-cols-2 max-w-3xl mx-auto"
-                : "md:grid-cols-3"
-            } transition-all duration-500 animate-in fade-in`}
+            ref={scrollContainerRef}
+            className="flex gap-4 sm:gap-6 overflow-x-auto pb-4 scroll-smooth snap-x snap-mandatory -mx-4 px-4 sm:mx-0 sm:px-0"
           >
-            {visibleReviews.map((item, idx) => (
-              <div
-                key={`${item.id || item.name}-${idx}-${activeIndex}`}
-                className={`rounded-2xl p-4 sm:p-5 border flex flex-col justify-between transition-all duration-500 hover:scale-[1.01] ${
-                  item.isNew
-                    ? "bg-emerald-500/20 border-emerald-400/40 shadow-lg ring-1 ring-emerald-400/30"
-                    : "bg-white/10 border-white/15 shadow-md"
-                }`}
-              >
-                <div>
-                  {/* Rating stars & Verified Learner badge */}
-                  <div className="flex items-center justify-between gap-2 mb-2.5">
-                    <div className="flex items-center gap-1 text-amber-400">
-                      {Array.from({ length: item.rating || 5 }).map((_, i) => (
-                        <Star key={i} size={13} fill="currentColor" />
-                      ))}
+            {list.map((item, idx) => {
+              const hasImages = Array.isArray(item.images) && item.images.length > 0;
+
+              return (
+                <div
+                  key={item.id || `${item.name}-${idx}`}
+                  className={`w-[85vw] sm:w-[360px] md:w-[380px] snap-center shrink-0 rounded-2xl p-5 sm:p-6 border flex flex-col justify-between transition-all duration-300 hover:border-emerald-400/40 ${
+                    item.isNew
+                      ? "bg-emerald-500/20 border-emerald-400/50 shadow-lg ring-1 ring-emerald-400/30"
+                      : "bg-white/[0.07] border-white/10 shadow-md backdrop-blur-xs"
+                  }`}
+                >
+                  <div className="space-y-3">
+                    {/* Rating stars & verified badge */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1 text-amber-400">
+                        {Array.from({ length: item.rating || 5 }).map((_, i) => (
+                          <Star key={i} size={13} fill="currentColor" />
+                        ))}
+                      </div>
+
+                      {item.isNew ? (
+                        <span className="text-[10px] font-bold bg-emerald-500 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                          <Sparkles size={10} /> New
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold bg-white/10 text-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1 border border-white/5">
+                          <CheckCircle2 size={10} /> Verified Student
+                        </span>
+                      )}
                     </div>
-                    {item.isNew ? (
-                      <span className="text-[9px] font-bold bg-emerald-500 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-                        <Sparkles size={10} /> New
-                      </span>
-                    ) : (
-                      <span className="text-[9px] font-bold bg-white/15 text-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
-                        <CheckCircle2 size={10} /> Verified Learner
-                      </span>
+
+                    {/* Quote text */}
+                    <p className="text-xs sm:text-sm leading-relaxed text-cream/95 italic">
+                      &ldquo;{item.quote}&rdquo;
+                    </p>
+
+                    {/* Uploaded Photos Gallery (if any) */}
+                    {hasImages && (
+                      <div className="pt-2">
+                        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                          {item.images!.map((img, imgIdx) => (
+                            <button
+                              key={imgIdx}
+                              type="button"
+                              onClick={() => setActiveImageModal(img.url)}
+                              className="relative group size-16 sm:size-18 rounded-xl overflow-hidden border border-white/20 shrink-0 cursor-pointer shadow-sm focus:outline-none"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={img.url}
+                                alt={`Batch work by ${item.name}`}
+                                className="h-full w-full object-cover transition duration-300 group-hover:scale-110"
+                                loading="lazy"
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        <span className="text-[10px] text-emerald-300/80 font-semibold block mt-1">
+                          📷 Student formulation results
+                        </span>
+                      </div>
                     )}
                   </div>
 
-                  {/* Quote text */}
-                  <p className="text-xs sm:text-sm leading-relaxed text-cream/90 italic">
-                    &ldquo;{item.quote}&rdquo;
-                  </p>
-                </div>
-
-                {/* Author Footer */}
-                <div className="mt-4 pt-3 border-t border-white/10 flex items-center gap-3">
-                  <div className="grid size-9 place-items-center rounded-full bg-emerald-500 text-white font-black text-xs shrink-0 shadow-md">
-                    {item.avatar}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-bold text-xs text-white truncate">{item.name}</div>
-                    <div className="text-[10px] text-emerald-300 font-semibold truncate max-w-[200px]" title={item.role}>
-                      {item.role || "Verified Student"}
+                  {/* Author Footer */}
+                  <div className="mt-4 pt-3 border-t border-white/10 flex items-center gap-3">
+                    <div className="grid size-10 place-items-center rounded-full bg-emerald-500 text-white font-black text-xs shrink-0 shadow-md">
+                      {item.avatar}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-xs text-white truncate">{item.name}</div>
+                      <div
+                        className="text-[10px] text-emerald-300 font-semibold truncate max-w-[220px]"
+                        title={item.role}
+                      >
+                        {item.role || "Verified Student"}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
-          {/* Navigation Arrows & Live 3-Sec Progress Indicator */}
-          {list.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={prevReview}
-                className="absolute -left-3 top-1/2 -translate-y-1/2 z-20 grid size-9 place-items-center rounded-full bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition border border-white/20 shadow-xl cursor-pointer"
-                aria-label="Previous review"
-              >
-                <ChevronLeft size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={nextReview}
-                className="absolute -right-3 top-1/2 -translate-y-1/2 z-20 grid size-9 place-items-center rounded-full bg-black/60 text-white hover:bg-black/90 backdrop-blur-md transition border border-white/20 shadow-xl cursor-pointer"
-                aria-label="Next review"
-              >
-                <ChevronRight size={18} />
-              </button>
-
-              {/* Loop Dots Indicator (Looping every 3s) */}
-              <div className="mt-5 flex justify-center items-center gap-1.5">
-                {list.map((_, idx) => (
-                  <button
-                    key={idx}
-                    type="button"
-                    onClick={() => setActiveIndex(idx)}
-                    className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                      idx === activeIndex
-                        ? "w-6 bg-emerald-400 shadow-sm"
-                        : "w-2 bg-white/30 hover:bg-white/60"
-                    }`}
-                    aria-label={`Go to review ${idx + 1}`}
-                  />
-                ))}
-              </div>
-            </>
-          )}
+          {/* Mobile Swipe Hint */}
+          <div className="sm:hidden text-center mt-3">
+            <span className="text-[11px] font-bold text-cream/60">
+              👈 Swipe cards to read more reviews 👉
+            </span>
+          </div>
         </div>
       )}
 
-      {/* Add Review Modal */}
+      {/* Image Lightbox Modal */}
+      {activeImageModal && (
+        <div
+          onClick={() => setActiveImageModal(null)}
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md cursor-pointer animate-in fade-in"
+        >
+          <div className="relative max-w-3xl max-h-[90vh] overflow-hidden rounded-2xl bg-black">
+            <button
+              type="button"
+              onClick={() => setActiveImageModal(null)}
+              className="absolute right-3 top-3 z-10 rounded-full bg-black/70 p-2 text-white hover:bg-black transition cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={activeImageModal}
+              alt="Enlarged review photo"
+              className="max-h-[85vh] w-auto object-contain mx-auto rounded-xl"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Write Review Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 animate-in fade-in duration-200 text-gray-900 dark:text-cream">
-          <div className="w-full max-w-md rounded-3xl bg-white dark:bg-[#111b21] p-6 shadow-2xl border border-gray-200 dark:border-white/10 space-y-4">
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-in fade-in duration-200 text-gray-900 dark:text-cream overflow-y-auto">
+          <div className="relative w-full max-w-lg rounded-3xl bg-white dark:bg-[#111b21] p-6 shadow-2xl border border-gray-200 dark:border-white/10 space-y-4 my-8 max-h-[92vh] overflow-y-auto">
             {/* Modal Header */}
             <div className="flex items-center justify-between border-b border-gray-100 dark:border-white/10 pb-3">
               <div className="flex items-center gap-2">
@@ -277,8 +402,12 @@ export function TestimonialsSection() {
                   <MessageSquareHeart size={18} />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-forest dark:text-cream">Write a Review</h3>
-                  <p className="text-[11px] text-gray-500 dark:text-cream/60">Share your academy experience</p>
+                  <h3 className="text-base font-black text-forest dark:text-cream">
+                    Share Your Review & Formulation
+                  </h3>
+                  <p className="text-[11px] text-gray-500 dark:text-cream/60">
+                    Upload photos of your batches and share your experience
+                  </p>
                 </div>
               </div>
               <button
@@ -299,14 +428,16 @@ export function TestimonialsSection() {
             {successMsg ? (
               <div className="py-8 text-center space-y-2">
                 <CheckCircle2 size={40} className="mx-auto text-emerald-500 animate-bounce" />
-                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">{successMsg}</p>
+                <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  {successMsg}
+                </p>
               </div>
             ) : (
               <form onSubmit={handleAddReview} className="space-y-4">
                 {/* Rating Selector */}
                 <div>
                   <label className="block text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-cream/50 mb-1.5">
-                    Your Rating
+                    Your Rating *
                   </label>
                   <div className="flex items-center gap-1.5">
                     {[1, 2, 3, 4, 5].map((star) => (
@@ -316,9 +447,12 @@ export function TestimonialsSection() {
                         onClick={() => setRating(star)}
                         className="p-1 text-amber-400 hover:scale-125 transition cursor-pointer"
                       >
-                        <Star size={22} fill={star <= rating ? "currentColor" : "none"} />
+                        <Star size={24} fill={star <= rating ? "currentColor" : "none"} />
                       </button>
                     ))}
+                    <span className="text-xs font-bold text-gray-600 dark:text-cream/70 ml-2">
+                      {rating === 5 ? "⭐⭐⭐⭐⭐ Outstanding" : `${rating} / 5 Stars`}
+                    </span>
                   </div>
                 </div>
 
@@ -346,7 +480,7 @@ export function TestimonialsSection() {
                     type="text"
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
-                    placeholder="e.g. Soap Base Making Student"
+                    placeholder="e.g. Organic Soap & Shampoo Student"
                     className="w-full rounded-xl border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-[#202c33] px-3.5 py-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600 dark:text-cream"
                   />
                 </div>
@@ -354,20 +488,77 @@ export function TestimonialsSection() {
                 {/* Review Quote */}
                 <div>
                   <label className="block text-xs font-bold text-gray-700 dark:text-cream mb-1">
-                    Your Review / Feedback <span className="text-red-500">*</span>
+                    Your Review Feedback <span className="text-red-500">*</span>
                   </label>
                   <textarea
                     required
                     rows={3}
                     value={quote}
                     onChange={(e) => setQuote(e.target.value)}
-                    placeholder="Share what you loved about our courses or formulation recipes..."
-                    className="w-full rounded-xl border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-[#202c33] px-3.5 py-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600 dark:text-cream"
+                    placeholder="Share how the formulation recipe worked, clarity of instructions, or results..."
+                    className="w-full rounded-xl border border-gray-300 dark:border-white/10 bg-gray-50 dark:bg-[#202c33] px-3.5 py-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-emerald-600 dark:text-cream resize-none"
                   />
                 </div>
 
+                {/* Optional Product Photos via Cloudinary */}
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 dark:text-cream mb-1">
+                    Add Product / Batch Photos (Optional, up to 5)
+                  </label>
+
+                  {uploadedImages.length > 0 && (
+                    <div className="flex flex-wrap gap-2 mb-2">
+                      {uploadedImages.map((img, i) => (
+                        <div key={i} className="relative size-16 rounded-xl overflow-hidden border border-gray-200">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={img.url} alt="Uploaded" className="h-full w-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() => removeUploadedImage(i)}
+                            className="absolute right-0.5 top-0.5 rounded-full bg-black/70 p-0.5 text-white hover:bg-red-600 cursor-pointer"
+                          >
+                            <X size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {uploadedImages.length < 5 && (
+                    <div className="flex items-center gap-3">
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        multiple
+                        onChange={handleImageUpload}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingImage}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="inline-flex items-center gap-2 rounded-xl border border-dashed border-emerald-400 bg-emerald-50/50 dark:bg-emerald-950/20 px-4 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/50 transition cursor-pointer disabled:opacity-50"
+                      >
+                        {uploadingImage ? (
+                          <>
+                            <Loader2 size={14} className="animate-spin" /> Uploading to Cloudinary...
+                          </>
+                        ) : (
+                          <>
+                            <Upload size={14} /> Upload Photos
+                          </>
+                        )}
+                      </button>
+                      <span className="text-[11px] text-gray-500 dark:text-cream/60">
+                        JPG, PNG, WEBP (Max 5MB)
+                      </span>
+                    </div>
+                  )}
+                </div>
+
                 {/* Modal Footer Actions */}
-                <div className="flex items-center gap-3 pt-2">
+                <div className="flex items-center gap-3 pt-3 border-t border-gray-100 dark:border-white/10">
                   <button
                     type="button"
                     onClick={() => setShowModal(false)}
@@ -377,10 +568,11 @@ export function TestimonialsSection() {
                   </button>
                   <button
                     type="submit"
-                    disabled={isSubmitting}
-                    className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-bold transition shadow-md cursor-pointer"
+                    disabled={isSubmitting || uploadingImage}
+                    className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 text-xs font-bold transition shadow-md cursor-pointer disabled:opacity-50"
                   >
-                    {isSubmitting ? "Saving..." : "Submit Review"}
+                    {isSubmitting && <Loader2 size={14} className="animate-spin" />}
+                    <span>{isSubmitting ? "Submitting..." : "Submit Review"}</span>
                   </button>
                 </div>
               </form>

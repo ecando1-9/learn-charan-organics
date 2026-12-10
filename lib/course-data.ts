@@ -7,8 +7,9 @@ import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { parsePdfResources } from "@/lib/course-pdfs";
 import { getBunnyThumbnailUrl } from "@/lib/bunny";
 import { parseDurationVariants } from "@/lib/course-variants";
+import { isEnrollmentExpired, resolveEnrollmentsWithRequestFallback } from "@/lib/enrollment-expiry";
 
-type DbCourse = {
+export type DbCourse = {
   id: string;
   category_id: string | null;
   title: string;
@@ -28,6 +29,9 @@ type DbCourse = {
   featured: boolean;
   published?: boolean;
   created_at?: string;
+  availability_status?: "available" | "upcoming" | string | null;
+  launch_date?: string | null;
+  sort_order?: number;
 };
 
 type DbCategory = {
@@ -77,12 +81,15 @@ function defaultThumbnail(course: DbCourse & { bunny_video_id?: string | null })
   return "/globe.svg";
 }
 
+export { formatISTDate, isLaunchDateInFutureIST } from "@/lib/utils";
+
 function buildCourse(course: DbCourse, categoryName: string, modules: Module[] = []): Course {
   const isFree = course.is_free === true || Number(course.price_inr ?? 0) === 0;
   const basePrice = isFree ? 0 : Number(course.price_inr);
   const variants = isFree ? [] : parseDurationVariants(course.duration_variants, basePrice, course.price_1year_inr);
   const pdfResources = parsePdfResources(course.pdf_resources, course.pdf_url, course.title);
   const primaryPdfUrl = pdfResources[0]?.url || course.pdf_url || undefined;
+  const isUpcoming = course.availability_status === "upcoming";
 
   return {
     id: course.id,
@@ -96,6 +103,7 @@ function buildCourse(course: DbCourse, categoryName: string, modules: Module[] =
     level: toLevel(course.level),
     language: course.language,
     price: basePrice,
+    isFree,
     price1Year: course.price_1year_inr ? Number(course.price_1year_inr) : undefined,
     durationVariants: variants,
     thumbnail: course.thumbnail_url || defaultThumbnail(course),
@@ -107,13 +115,22 @@ function buildCourse(course: DbCourse, categoryName: string, modules: Module[] =
       `Understand the complete ${course.title.toLowerCase()} making process`,
       "Learn ingredient purpose, measurements and safety handling",
       "Follow a practical manufacturing workflow",
-      "Prepare notes for future batch production"
+      "Prepare notes for future batch production",
     ],
-    materials: ["Ingredients as explained in video", "Digital weighing scale", "Mixing tools", "Clean containers", "Notebook for formulation notes"],
+    materials: [
+      "Ingredients as explained in video",
+      "Digital weighing scale",
+      "Mixing tools",
+      "Clean containers",
+      "Notebook for formulation notes",
+    ],
     modules,
     featured: course.featured,
     trending: false,
-    createdAt: course.created_at || new Date().toISOString()
+    createdAt: course.created_at || new Date().toISOString(),
+    availabilityStatus: (course.availability_status as any) || "available",
+    launchDate: course.launch_date || null,
+    isUpcoming,
   };
 }
 
@@ -129,11 +146,32 @@ export async function getUserEnrolledCourseIds(): Promise<string[]> {
     const admin = createAdminClient();
     const { data } = await admin
       .from("lms_enrollments")
-      .select("course_id")
+      .select("*")
       .eq("user_id", user.id)
       .eq("status", "active");
 
-    return (data ?? []).map((e: any) => e.course_id);
+    const resolved = await resolveEnrollmentsWithRequestFallback(admin, user.id, data ?? []);
+
+    const activeIds = resolved
+      .filter((e: any) => !isEnrollmentExpired(e))
+      .map((e: any) => e.course_id)
+      .filter(Boolean);
+
+    if (activeIds.length === 0) return [];
+
+    // Never treat free YouTube classes as paid/enrolled courses
+    const { data: paidCourses } = await admin
+      .from("lms_courses")
+      .select("id, is_free, price_inr")
+      .in("id", activeIds);
+
+    const paidIdSet = new Set(
+      (paidCourses ?? [])
+        .filter((c: any) => c.is_free !== true && Number(c.price_inr ?? 0) > 0)
+        .map((c: any) => c.id)
+    );
+
+    return activeIds.filter((id: string) => paidIdSet.has(id));
   } catch {
     return [];
   }
@@ -234,8 +272,20 @@ export const getPublishedCourses = unstable_cache(
     if (error || !data) return [];
 
     const dbCourses = (data as DbCourse[]).filter((c) => c.published !== false);
-    const categoryMap = await getCategoryMap(dbCourses.map((course) => course.category_id).filter(Boolean) as string[]);
-    return dbCourses.map((course) => buildCourse(course, course.category_id ? categoryMap.get(course.category_id) ?? course.title : course.title));
+
+    // Revenue Priority: Always sort premium courses first, then free classes.
+    // Within each tier, preserve the admin-configured sort_order.
+    const sortedDbCourses = [...dbCourses].sort((a, b) => {
+      const aIsFree = a.is_free === true || Number(a.price_inr ?? 0) === 0;
+      const bIsFree = b.is_free === true || Number(b.price_inr ?? 0) === 0;
+      if (aIsFree !== bIsFree) {
+        return aIsFree ? 1 : -1; // Premium courses first
+      }
+      return (a.sort_order ?? 999) - (b.sort_order ?? 999);
+    });
+
+    const categoryMap = await getCategoryMap(sortedDbCourses.map((course) => course.category_id).filter(Boolean) as string[]);
+    return sortedDbCourses.map((course) => buildCourse(course, course.category_id ? categoryMap.get(course.category_id) ?? course.title : course.title));
   },
   ["published_courses_cache"],
   {
@@ -243,6 +293,51 @@ export const getPublishedCourses = unstable_cache(
     tags: ["courses"],
   }
 );
+
+/**
+ * Returns only upcoming courses that are open for pre-booking
+ */
+export async function getUpcomingCourses(): Promise<Course[]> {
+  const courses = await getPublishedCourses();
+  return courses.filter((c) => c.availabilityStatus === "upcoming" || c.isUpcoming);
+}
+
+/**
+ * Returns available courses sorted for the Trending Courses section
+ * Premium courses always prioritized over free classes
+ */
+export async function getTrendingCourses(): Promise<Course[]> {
+  const courses = await getPublishedCourses();
+  // Filter out upcoming courses
+  const available = courses.filter((c) => !c.isUpcoming);
+  return [...available].sort((a, b) => {
+    const aIsFree = a.price === 0;
+    const bIsFree = b.price === 0;
+    if (aIsFree !== bIsFree) {
+      return aIsFree ? 1 : -1; // Premium first
+    }
+    if (a.featured && !b.featured) return -1;
+    if (!a.featured && b.featured) return 1;
+    return b.price - a.price;
+  });
+}
+
+/**
+ * Returns available courses sorted for Recently Added Courses section
+ * Premium courses always prioritized over free classes
+ */
+export async function getRecentlyAddedCourses(): Promise<Course[]> {
+  const courses = await getPublishedCourses();
+  const available = courses.filter((c) => !c.isUpcoming);
+  return [...available].sort((a, b) => {
+    const aIsFree = a.price === 0;
+    const bIsFree = b.price === 0;
+    if (aIsFree !== bIsFree) {
+      return aIsFree ? 1 : -1; // Premium first
+    }
+    return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+  });
+}
 
 async function fetchCourseBySlugInternal(slug: string, includeProtectedVideo = false) {
   const supabase = includeProtectedVideo ? await createClient() : getPublicSupabase();
@@ -296,6 +391,7 @@ async function fetchCourseBySlugInternal(slug: string, includeProtectedVideo = f
       .map<Lesson>((lesson) => {
         const v = includeProtectedVideo ? videoMap.get(lesson.id) : null;
         return {
+          id: lesson.id,
           slug: lesson.slug,
           title: lesson.title,
           duration: "Video lesson",
@@ -303,9 +399,9 @@ async function fetchCourseBySlugInternal(slug: string, includeProtectedVideo = f
           videoId: v?.youtube_video_id || defaultVideoId,
           bunnyVideoId: v?.bunny_video_id ?? undefined,
           bunnyLibraryId: v?.bunny_library_id ?? undefined,
-          resources: course.pdf_url ? ["PDF notes available"] : ["PDF notes can be attached by admin"]
+          resources: course.pdf_url ? ["PDF notes available"] : ["PDF notes can be attached by admin"],
         };
-      })
+      }),
   }));
 
   // Fallback: If no modules/lessons exist in DB for this course, create a default "main-video" lesson using course.youtube_url
@@ -322,10 +418,10 @@ async function fetchCourseBySlugInternal(slug: string, includeProtectedVideo = f
             videoId: defaultVideoId,
             bunnyVideoId: undefined,
             bunnyLibraryId: undefined,
-            resources: course.pdf_url ? ["PDF notes available"] : ["PDF notes can be attached by admin"]
-          }
-        ]
-      }
+            resources: course.pdf_url ? ["PDF notes available"] : ["PDF notes can be attached by admin"],
+          },
+        ],
+      },
     ];
   }
 

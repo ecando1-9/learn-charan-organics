@@ -14,7 +14,7 @@ export function AuthCard({ mode }: { mode: "login" | "register" | "forgot" }) {
   const redirectTo = searchParams.get("redirectTo") ?? "/dashboard";
   const supabase = createClient();
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => searchParams.get("email") ?? "");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<{ text: string; type: "error" | "success" } | null>(null);

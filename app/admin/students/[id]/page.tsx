@@ -5,6 +5,11 @@ import Link from "next/link";
 import { ArrowLeft, Mail, Calendar } from "lucide-react";
 import { StudentEnrollmentsManager } from "@/components/admin/student-enrollments-manager";
 import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
+import {
+  getEffectiveEnrollmentExpiry,
+  isEnrollmentExpired,
+  resolveEnrollmentsWithRequestFallback,
+} from "@/lib/enrollment-expiry";
 
 export const dynamic = "force-dynamic";
 
@@ -31,12 +36,16 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
   // 1. Fetch active enrollments directly
   const { data: rawEnrollments } = await admin
     .from("lms_enrollments")
-    .select("id, enrolled_at, course_id, amount_paid_inr")
+    .select("*")
     .eq("user_id", id)
     .eq("status", "active")
     .order("enrolled_at", { ascending: false });
 
-  const enrollmentItems = rawEnrollments ?? [];
+  const enrollmentItems = await resolveEnrollmentsWithRequestFallback(
+    admin,
+    id,
+    rawEnrollments ?? []
+  );
 
   // 2. Fetch course titles and prices cleanly from lms_courses
   const courseIds = Array.from(new Set(enrollmentItems.map((e: any) => e.course_id).filter(Boolean)));
@@ -86,6 +95,8 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
   const formattedEnrollments = enrollmentItems.map((e: any) => ({
     id: e.id,
     enrolled_at: e.enrolled_at,
+    expires_at: getEffectiveEnrollmentExpiry(e),
+    is_expired: isEnrollmentExpired(e),
     course_id: e.course_id,
     amount_paid_inr: requestAmountMap.get(e.course_id) ?? (Number(e.amount_paid_inr) || 0),
     course: courseMap.get(e.course_id) ?? null,

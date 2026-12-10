@@ -3,27 +3,36 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { ensureLmsProfile } from "@/lib/supabase/profile";
+import { checkUserIsAdmin, ensureLmsProfile } from "@/lib/supabase/profile";
 import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
-import { sendEnrollmentApprovalEmail } from "@/lib/email";
+import { sendEnrollmentApprovalEmail, sendAdminCourseAccessRequestEmail } from "@/lib/email";
+import { getAdminNotificationEmails, getAdminNotificationSettings } from "@/lib/admin-settings";
+import { createUserNotification } from "@/app/actions/notifications";
+import {
+  calculateExpiresAt,
+  formatDurationLabel,
+  getEffectiveEnrollmentExpiry,
+  getRequestCourseDurationsFallback,
+  insertEnrollmentRequestWithDurations,
+  isEnrollmentExpired,
+  resolveEnrollmentWithRequestFallback,
+  resolvePlanFromRequestData,
+  upsertEnrollmentsWithExpiry,
+} from "@/lib/enrollment-expiry";
 
 async function requireAdminClient() {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Not authenticated" as const };
 
-  const admin = createAdminClient();
-  const { data: profile, error } = await admin
-    .from("lms_profiles")
-    .select("role")
-    .eq("id", user.id)
-    .maybeSingle();
+  const isAdmin =
+    (await checkUserIsAdmin(user.id, user.email)) ||
+    user.user_metadata?.role === "admin";
 
-  if (error) return { error: error.message as string };
-  if (profile?.role !== "admin") return { error: "Not authorized" as const };
+  if (!isAdmin) return { error: "Not authorized" as const };
 
-  return { admin };
+  return { admin: createAdminClient() };
 }
 
 export async function submitEnrollmentRequest(formData: FormData) {
@@ -40,6 +49,16 @@ export async function submitEnrollmentRequest(formData: FormData) {
     const utrNumber = (formData.get("utr_number") as string) || null;
     const selectedAll = formData.get("selected_all") === "true";
     const proofFile = formData.get("proof_file") as File | null;
+    const rawDurations = formData.get("course_durations") as string | null;
+    let parsedCourseDurations: Record<string, any> | null = null;
+    if (rawDurations) {
+      try {
+        const p = JSON.parse(rawDurations);
+        if (p && typeof p === "object") parsedCourseDurations = p;
+      } catch {
+        // ignore
+      }
+    }
 
     const MAX_PROOF_SIZE = 2 * 1024 * 1024; // 2 MB
     if (proofFile && proofFile.size > MAX_PROOF_SIZE) {
@@ -61,19 +80,63 @@ export async function submitEnrollmentRequest(formData: FormData) {
       }
     }
 
-    const { error } = await admin.from("lms_enrollment_requests").insert({
-      user_id: user.id,
-      course_title: courseTitles,
-      course_ids: courseIds,
-      amount_inr: amount,
-      upi_id: PAYMENT_CONFIG.upiId,
-      utr_number: utrNumber,
-      payment_proof_url: paymentProofUrl,
-      selected_all: selectedAll,
-      status: "pending",
-    });
+    const insertRes = await insertEnrollmentRequestWithDurations(
+      admin,
+      {
+        user_id: user.id,
+        course_title: courseTitles,
+        course_ids: courseIds,
+        amount_inr: amount,
+        upi_id: PAYMENT_CONFIG.upiId,
+        utr_number: utrNumber,
+        payment_proof_url: paymentProofUrl,
+        selected_all: selectedAll,
+        status: "pending",
+      },
+      parsedCourseDurations
+    );
 
-    if (error) return { error: error.message };
+    if (insertRes.error) return { error: insertRes.error };
+
+    // In-app notification for the student
+    try {
+      await createUserNotification(
+        user.id,
+        "Payment Under Verification ⏳",
+        `We have received your payment request for "${courseTitles}". Our admin team is verifying your payment and your access will activate shortly.`,
+        "/dashboard"
+      );
+    } catch (notifErr) {
+      console.warn("[submitEnrollmentRequest] notification warning:", notifErr);
+    }
+
+    // Alert Admin via Email immediately so they can review and approve
+    try {
+      const adminSettings = await getAdminNotificationSettings();
+      if (adminSettings.emailOnCourseRequest !== false) {
+        const adminEmails = await getAdminNotificationEmails();
+        if (adminEmails.length > 0) {
+          const studentName =
+            user.user_metadata?.full_name ||
+            user.user_metadata?.name ||
+            (user.email ? user.email.split("@")[0] : "Student");
+
+          await sendAdminCourseAccessRequestEmail({
+            adminEmails,
+            studentName,
+            studentEmail: user.email || "",
+            courseTitles: courseTitles || "Course Enrollment Request",
+            amount,
+            utrNumber,
+            paymentProofUrl,
+            requestId: insertRes.id,
+          });
+        }
+      }
+    } catch (adminMailErr) {
+      console.warn("[submitEnrollmentRequest] Admin email alert warning:", adminMailErr);
+    }
+
     revalidatePath("/dashboard");
     revalidatePath("/dashboard/settings");
     return { success: true };
@@ -87,10 +150,10 @@ export async function approveEnrollment(requestId: string) {
   if ("error" in adminResult) return { error: adminResult.error };
   const { admin } = adminResult;
 
-  // Get the request details
+  // Get the request details (select * so course_durations is included if migrated)
   const { data: request, error: reqError } = await admin
     .from("lms_enrollment_requests")
-    .select("user_id, course_id, course_ids, amount_inr, selected_all, utr_number, course_title")
+    .select("*")
     .eq("id", requestId)
     .single();
 
@@ -102,12 +165,14 @@ export async function approveEnrollment(requestId: string) {
     courseIds = [request.course_id];
   }
 
-  // If selected_all and no specific ids stored, fetch all published course ids
+  // If selected_all and no specific ids stored, fetch all published paid course ids
   if (request.selected_all && courseIds.length === 0) {
     const { data: allCourses } = await admin
       .from("lms_courses")
       .select("id")
-      .eq("published", true);
+      .eq("published", true)
+      .eq("is_free", false)
+      .gt("price_inr", 0);
     courseIds = (allCourses ?? []).map((c: { id: string }) => c.id);
   }
 
@@ -130,10 +195,12 @@ export async function approveEnrollment(requestId: string) {
   if (courseIds.length > 0) {
     const { data: courses } = await admin
       .from("lms_courses")
-      .select("id, title, slug, price_inr, thumbnail_url")
+      .select("id, title, slug, price_inr, is_free, thumbnail_url")
       .in("id", courseIds);
 
-    fetchedCourses = courses ?? [];
+    fetchedCourses = (courses ?? []).filter((course: any) =>
+      request.selected_all ? !course.is_free && Number(course.price_inr ?? 0) > 0 : true
+    );
     fetchedCourses.forEach((course: any) => {
       coursePrices.set(course.id, Number(course.price_inr) || 0);
     });
@@ -143,12 +210,14 @@ export async function approveEnrollment(requestId: string) {
   if (fetchedCourses.length === 0 && (request.selected_all || request.course_title)) {
     const { data: fallbackCourses } = await admin
       .from("lms_courses")
-      .select("id, title, slug, price_inr, thumbnail_url")
+      .select("id, title, slug, price_inr, is_free, thumbnail_url")
       .eq("published", true);
 
     if (fallbackCourses && fallbackCourses.length > 0) {
       if (request.selected_all) {
-        fetchedCourses = fallbackCourses;
+        fetchedCourses = fallbackCourses.filter(
+          (c: any) => !c.is_free && Number(c.price_inr ?? 0) > 0
+        );
       } else {
         fetchedCourses = fallbackCourses.filter((c: any) =>
           request.course_title?.toLowerCase().includes(c.title.toLowerCase())
@@ -173,31 +242,41 @@ export async function approveEnrollment(requestId: string) {
     selectedAll: Boolean(request.selected_all),
   });
 
-  // Insert or update enrollments for each valid course
+  // Insert or update enrollments for each valid course based on the selected duration plan
+  const approvalTimestamp = new Date().toISOString();
+  const requestCourseDurations =
+    (request as any).course_durations || getRequestCourseDurationsFallback(requestId);
+  const courseValidityLabels = new Map<string, string>();
+
   if (validCourseIds.length > 0) {
-    const enrollments = validCourseIds.map((courseId) => ({
-      user_id: request.user_id,
-      course_id: courseId,
-      status: "active",
-      amount_paid_inr: courseAmounts.get(courseId) ?? 0,
-      enrolled_at: new Date().toISOString(),
-    }));
+    for (const courseId of validCourseIds) {
+      const courseObj = fetchedCourses.find((c: any) => c.id === courseId);
+      const resolvedPlan = resolvePlanFromRequestData({
+        courseDurations: requestCourseDurations,
+        courseTitleField: request.course_title,
+        courseId,
+        courseTitle: courseObj?.title || null,
+      });
 
-    const { error: enrollError } = await admin
-      .from("lms_enrollments")
-      .upsert(enrollments, { onConflict: "user_id,course_id" });
+      const expiresAt = calculateExpiresAt(resolvedPlan.durationDays, approvalTimestamp);
+      courseValidityLabels.set(
+        courseId,
+        resolvedPlan.planName || formatDurationLabel(resolvedPlan.durationDays)
+      );
 
-    if (enrollError) {
-      console.error("[approveEnrollment] Upsert error:", enrollError);
-      return { error: enrollError.message };
+      const upsertRes = await upsertEnrollmentsWithExpiry(admin, {
+        userId: request.user_id,
+        courseIds: [courseId],
+        enrolledAt: approvalTimestamp,
+        expiresAt,
+        amountByCourse: courseAmounts,
+      });
+
+      if (upsertRes.error) {
+        console.error("[approveEnrollment] Upsert error:", upsertRes.error);
+        return { error: upsertRes.error };
+      }
     }
-
-    // Explicitly guarantee active status on all rows
-    await admin
-      .from("lms_enrollments")
-      .update({ status: "active", enrolled_at: new Date().toISOString() })
-      .eq("user_id", request.user_id)
-      .in("course_id", validCourseIds);
   }
 
   // Mark request approved
@@ -250,6 +329,20 @@ export async function approveEnrollment(requestId: string) {
     console.warn("[approveEnrollment] Auto-resolving duplicate requests warning:", cleanErr);
   }
 
+  // In-app notification for the student
+  if (request.user_id) {
+    try {
+      await createUserNotification(
+        request.user_id,
+        "Course Access Approved! 🎉",
+        `Your payment for "${request.course_title || "your course"}" has been verified! You now have full access to watch lessons and download formulation notes.`,
+        "/dashboard/courses"
+      );
+    } catch (notifErr) {
+      console.warn("[approveEnrollment] Notification notice:", notifErr);
+    }
+  }
+
   // Fetch student profile for email
   const { data: profile } = await admin
     .from("lms_profiles")
@@ -283,6 +376,7 @@ export async function approveEnrollment(requestId: string) {
           price: Number(c.price_inr) || 0,
           slug: c.slug,
           thumbnail_url: c.thumbnail_url || null,
+          planName: courseValidityLabels.get(c.id),
         })),
         totalAmount: Number(request.amount_inr) || 0,
         utrNumber: request.utr_number,
@@ -329,7 +423,7 @@ export async function rejectEnrollment(requestId: string, note?: string) {
   // Check request before rejecting to see if it was previously approved
   const { data: request } = await admin
     .from("lms_enrollment_requests")
-    .select("user_id, course_ids, status")
+    .select("user_id, course_ids, course_title, status")
     .eq("id", requestId)
     .single();
 
@@ -355,6 +449,21 @@ export async function rejectEnrollment(requestId: string, note?: string) {
     .eq("id", requestId);
 
   if (error) return { error: error.message };
+
+  // In-app notification for the student
+  if (request && request.user_id) {
+    try {
+      await createUserNotification(
+        request.user_id,
+        "Course Access Request Update",
+        `Your access request for "${request.course_title || "course"}" could not be approved.${note ? ` Reason: ${note}` : ""} Please submit a new payment proof or chat with us on WhatsApp.`,
+        "/dashboard"
+      );
+    } catch (notifErr) {
+      console.warn("[rejectEnrollment] notification warning:", notifErr);
+    }
+  }
+
   revalidatePath("/admin/enrollments");
   revalidatePath("/admin/payments");
   revalidatePath("/admin/students");
@@ -427,17 +536,28 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
       courseTitle = courseRow.title;
     }
 
-    // 1. If user is ALREADY ENROLLED and active, return isEnrolled: true immediately
-    const { data: activeEnrollment } = await admin
+    // 1. If user is ALREADY ENROLLED and non-expired, return isEnrolled: true immediately
+    const { data: rawEnrollmentRow } = await admin
       .from("lms_enrollments")
-      .select("id")
+      .select("*")
       .eq("user_id", user.id)
       .eq("course_id", courseId)
-      .eq("status", "active")
       .maybeSingle();
 
-    if (activeEnrollment) {
-      return { isPending: false, isEnrolled: true };
+    const enrollmentRow = await resolveEnrollmentWithRequestFallback(admin, rawEnrollmentRow);
+
+    const isExpired = Boolean(
+      enrollmentRow &&
+        (enrollmentRow.status === "expired" ||
+          (enrollmentRow.status === "active" && isEnrollmentExpired(enrollmentRow)))
+    );
+
+    if (enrollmentRow && enrollmentRow.status === "active" && !isExpired) {
+      return {
+        isPending: false,
+        isEnrolled: true,
+        expiresAt: getEffectiveEnrollmentExpiry(enrollmentRow),
+      };
     }
 
     const { data: reqs } = await admin
@@ -447,9 +567,38 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
       .eq("status", "pending")
       .order("requested_at", { ascending: false });
 
-    if (!reqs || reqs.length === 0) return { isPending: false, isEnrolled: false };
+    if (reqs && reqs.length > 0) {
+      const matched = reqs.find(
+        (r: any) =>
+          r.selected_all ||
+          (Array.isArray(r.course_ids) && r.course_ids.includes(courseId)) ||
+          (courseTitle &&
+            typeof r.course_title === "string" &&
+            r.course_title.toLowerCase().includes(courseTitle.toLowerCase()))
+      );
 
-    const matched = reqs.find(
+      if (matched) {
+        return {
+          isPending: true,
+          isEnrolled: false,
+          utrNumber: matched.utr_number || "Payment proof submitted",
+          amount: matched.amount_inr,
+          courseTitle: matched.course_title,
+          requestedAt: matched.requested_at,
+        };
+      }
+    }
+
+    // 2. Check if a recent request for this course was rejected
+    const { data: rejectedReqs } = await admin
+      .from("lms_enrollment_requests")
+      .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, admin_note")
+      .eq("user_id", user.id)
+      .eq("status", "rejected")
+      .order("requested_at", { ascending: false })
+      .limit(3);
+
+    const matchedRejected = (rejectedReqs || []).find(
       (r: any) =>
         r.selected_all ||
         (Array.isArray(r.course_ids) && r.course_ids.includes(courseId)) ||
@@ -458,14 +607,15 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
           r.course_title.toLowerCase().includes(courseTitle.toLowerCase()))
     );
 
-    if (matched) {
+    if (matchedRejected) {
       return {
-        isPending: true,
+        isPending: false,
         isEnrolled: false,
-        utrNumber: matched.utr_number || "Payment proof submitted",
-        amount: matched.amount_inr,
-        courseTitle: matched.course_title,
-        requestedAt: matched.requested_at,
+        isRejected: true,
+        adminNote: matchedRejected.admin_note || "Payment details could not be verified.",
+        utrNumber: matchedRejected.utr_number,
+        amount: matchedRejected.amount_inr,
+        courseTitle: matchedRejected.course_title,
       };
     }
 
@@ -475,4 +625,3 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
     return { isPending: false, isEnrolled: false };
   }
 }
-

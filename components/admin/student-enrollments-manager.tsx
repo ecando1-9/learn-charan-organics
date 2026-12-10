@@ -9,6 +9,8 @@ import { formatCurrency } from "@/lib/utils";
 type Enrollment = {
   id: string;
   enrolled_at: string;
+  expires_at?: string | null;
+  is_expired?: boolean;
   course_id: string;
   amount_paid_inr: number;
   course: {
@@ -256,6 +258,33 @@ export function StudentEnrollmentsManager({ userId, initialEnrollments }: Props)
                           year: "numeric",
                         })}
                       </span>
+                    </p>
+                    <p className="mt-1 text-xs">
+                      {enrollment.is_expired ? (
+                        <span className="inline-block rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-400 px-2.5 py-0.5 text-[11px] font-black">
+                          Expired{" "}
+                          {enrollment.expires_at
+                            ? new Date(enrollment.expires_at).toLocaleDateString("en-IN", {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                              })
+                            : ""}
+                        </span>
+                      ) : enrollment.expires_at ? (
+                        <span className="inline-block rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 text-[11px] font-bold">
+                          Valid till{" "}
+                          {new Date(enrollment.expires_at).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                      ) : (
+                        <span className="inline-block rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 px-2.5 py-0.5 text-[11px] font-bold">
+                          Lifetime Access
+                        </span>
+                      )}
                     </p>
                   </div>
 

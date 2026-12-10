@@ -1,32 +1,65 @@
 import Link from "next/link";
 import {
-  ArrowRight, Award, BookOpen, CheckCircle2, Clock, Download,
-  FileText, GraduationCap, PlayCircle, ShieldCheck, Sparkles, Users
+  Award, BookOpen, CheckCircle2, Clock,
+  FileText, GraduationCap, PlayCircle, Sparkles, Users
 } from "lucide-react";
+import { CoursePdfActions } from "@/components/course/protected-pdf-viewer";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
 import { JoinAcademyCta } from "@/components/home/join-academy-cta";
 import { FreeClassesStrip } from "@/components/home/free-classes-strip";
-import { getPublishedCourses, getUserEnrolledCourseIds, getUserPendingCourseData } from "@/lib/course-data";
+import {
+  getPublishedCourses,
+  getUpcomingCourses,
+  getTrendingCourses,
+  getRecentlyAddedCourses,
+  getUserEnrolledCourseIds,
+  getUserPendingCourseData,
+} from "@/lib/course-data";
+import { getActiveBanners } from "@/app/actions/banners";
+import { getActiveAnnouncements } from "@/app/actions/announcements";
+import { getTestimonialReviews } from "@/app/actions/testimonials";
 import { HeroCarousel } from "@/components/home/hero-carousel";
-import { HomeCourseTabs } from "@/components/home/home-course-tabs";
+import { AnnouncementsSection } from "@/components/home/announcements-section";
+import { UpcomingCoursesSection } from "@/components/home/upcoming-courses-section";
+import { TrendingCoursesSection } from "@/components/home/trending-courses-section";
+import { RecentlyAddedCoursesSection } from "@/components/home/recently-added-courses-section";
 import { TestimonialsSection } from "@/components/home/testimonials-section";
+import type { Course } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const [courses, enrolledIds, pendingData] = await Promise.all([
+  const [
+    courses,
+    upcomingCourses,
+    trendingCourses,
+    recentlyAddedCourses,
+    enrolledIds,
+    pendingData,
+    activeBanners,
+    activeAnnouncements,
+    reviews,
+  ] = await Promise.all([
     getPublishedCourses(),
+    getUpcomingCourses(),
+    getTrendingCourses(),
+    getRecentlyAddedCourses(),
     getUserEnrolledCourseIds(),
     getUserPendingCourseData(),
+    getActiveBanners(),
+    getActiveAnnouncements(),
+    getTestimonialReviews(),
   ]);
 
   const enrolledIdSet = new Set(enrolledIds);
   const pendingIdSet = new Set(pendingData.pendingCourseIds);
 
-  const coursesWithStatus = courses.map((c) => {
-    const isEnrolled = Boolean(c.id && enrolledIdSet.has(c.id));
+  function enrichCourseWithStatus(c: Course): Course {
+    const isFree = c.price === 0 || Boolean(c.isFree);
+    const isEnrolled = !isFree && Boolean(c.id && enrolledIdSet.has(c.id));
     const isPending =
+      !isFree &&
       !isEnrolled &&
       Boolean(
         pendingData.allCoursesPending ||
@@ -54,33 +87,53 @@ export default async function HomePage() {
       isPending,
       pendingUtr: matchingPending?.utr_number || null,
     };
-  });
-  const myCourses = coursesWithStatus.filter((c) => c.id && enrolledIdSet.has(c.id));
+  }
+
+  const allCoursesWithStatus = courses.map(enrichCourseWithStatus);
+  const upcomingWithStatus = upcomingCourses.map(enrichCourseWithStatus);
+  const trendingWithStatus = trendingCourses.map(enrichCourseWithStatus);
+  const recentWithStatus = recentlyAddedCourses.map(enrichCourseWithStatus);
+
+  const myCourses = allCoursesWithStatus.filter((c) => c.isEnrolled);
 
   return (
     <>
-      {/* 1. Sleek Hero Carousel */}
-      <HeroCarousel />
+      {/* 1. Sleek Hero / Banner Carousel with Custom Banner Fallback */}
+      <HeroCarousel customBanners={activeBanners} />
 
-      {/* 2. Quick Stats Bar */}
+      {/* 2. Announcements & Promotions Section */}
+      <AnnouncementsSection announcements={activeAnnouncements} />
+
+      {/* Quick Stats Bar */}
       <section className="border-b border-forest/10 bg-white dark:border-white/10 dark:bg-[#0a1c15]">
         <div className="mx-auto grid max-w-7xl gap-4 px-4 py-6 sm:py-8 sm:grid-cols-3 sm:px-6 lg:px-8 text-center divide-y sm:divide-y-0 sm:divide-x divide-forest/10 dark:divide-white/10">
           <div className="pt-3 sm:pt-0">
             <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">2,000+</p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">Students Enrolled</p>
+            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
+              Students Enrolled
+            </p>
           </div>
           <div className="pt-3 sm:pt-0">
-            <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">{courses.length}+</p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">Premium Courses</p>
+            <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">
+              {courses.length}+
+            </p>
+            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
+              Formulation Courses
+            </p>
           </div>
           <div className="pt-3 sm:pt-0">
             <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">50+</p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">Free Video Lessons</p>
+            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
+              Free Video Lessons
+            </p>
           </div>
         </div>
       </section>
 
-      {/* 2.5 Dedicated "My Enrolled Courses" Section for Logged-In Students */}
+      {/* 3. Upcoming Courses & Pre-Booking Section (Immediately before My Courses) */}
+      <UpcomingCoursesSection courses={upcomingWithStatus} />
+
+      {/* 5. Dedicated "My Enrolled Courses" Section for Logged-In Students */}
       {myCourses.length > 0 && (
         <section className="bg-gradient-to-b from-emerald-500/10 via-emerald-500/5 to-transparent py-10 sm:py-14 border-b border-forest/10 dark:border-white/10">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
@@ -98,7 +151,7 @@ export default async function HomePage() {
                   </span>
                 </h2>
                 <p className="mt-1 text-xs sm:text-sm text-ink/65 dark:text-cream/65">
-                  Pick up right where you left off. Watch protected video lessons and download formulation notes.
+                  Pick up right where you left off. Watch protected video lessons and view protected formulation notes.
                 </p>
               </div>
 
@@ -130,6 +183,7 @@ export default async function HomePage() {
                     href={`/learn/${course.slug}/main-video`}
                     className="relative aspect-video w-full overflow-hidden rounded-[1.4rem] bg-black/10 block"
                   >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={course.thumbnail}
                       alt={course.title}
@@ -171,16 +225,19 @@ export default async function HomePage() {
                       >
                         <PlayCircle size={15} /> Continue Learning
                       </Link>
-                      {course.pdfUrl && (
-                        <a
-                          href={`/api/courses/${course.slug}/pdf?download=true`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="grid size-9 place-items-center rounded-xl bg-forest/5 text-forest hover:bg-forest/10 transition dark:bg-white/10 dark:text-cream shrink-0"
-                          title="Download formulation PDF notes"
-                        >
-                          <Download size={14} />
-                        </a>
+                      {(course.pdfUrl || (course.pdfResources && course.pdfResources.length > 0)) && (
+                        <CoursePdfActions
+                          courseId={course.id}
+                          courseSlug={course.slug}
+                          courseTitle={course.title}
+                          pdfs={
+                            course.pdfResources && course.pdfResources.length > 0
+                              ? course.pdfResources
+                              : [{ id: "pdf_primary", title: `${course.title} Formulation Handbook` }]
+                          }
+                          hasAccess={true}
+                          variant="compact-icon"
+                        />
                       )}
                     </div>
                   </div>
@@ -191,15 +248,18 @@ export default async function HomePage() {
         </section>
       )}
 
-      {/* 3. Interactive Course Tabs: Recently Added | Featured | Trending */}
-      <HomeCourseTabs courses={coursesWithStatus} />
+      {/* 5. Trending Courses Section (Max 6 courses with View All) */}
+      <TrendingCoursesSection courses={trendingWithStatus} />
 
-      {/* 4. Free Classes Strip */}
+      {/* 6. Recently Added Courses Section (Max 6 courses with View All) */}
+      <RecentlyAddedCoursesSection courses={recentWithStatus} />
+
+      {/* 7. Free Masterclasses (Placed AFTER Recently Added, 8 classes on PC) */}
       <div id="free-classes">
         <FreeClassesStrip />
       </div>
 
-      {/* 5. Prominent Community Section */}
+      {/* Prominent Community Section: "Learn together. Grow together." (Preserved) */}
       <section className="overflow-hidden bg-white py-12 sm:py-20 dark:bg-[#07140f] border-b border-forest/10 dark:border-white/10">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
@@ -255,7 +315,9 @@ export default async function HomePage() {
                       MG
                     </div>
                     <div>
-                      <div className="flex items-center gap-2"><span className="text-xs font-bold text-gray-900 dark:text-cream">Maria G.</span></div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-gray-900 dark:text-cream">Maria G.</span>
+                      </div>
                       <div className="mt-1 bg-white dark:bg-[#202c33] p-3 rounded-2xl rounded-tl-none shadow-sm text-xs text-gray-800 dark:text-cream border">
                         Just tried the aloe vera shampoo formulation from Module 3! The consistency is perfect. 🌿
                       </div>
@@ -279,10 +341,12 @@ export default async function HomePage() {
         </div>
       </section>
 
-      {/* 6. Features Grid */}
+      {/* Features Grid: "Everything you need to succeed" (Preserved) */}
       <Section className="py-12 sm:py-20">
         <div className="text-center max-w-3xl mx-auto mb-12 sm:mb-16">
-          <h2 className="text-2xl font-black text-forest dark:text-cream sm:text-4xl">Everything you need to succeed</h2>
+          <h2 className="text-2xl font-black text-forest dark:text-cream sm:text-4xl">
+            Everything you need to succeed
+          </h2>
           <p className="mt-3 text-sm sm:text-base text-ink/70 dark:text-cream/70">
             An industry-standard learning experience designed specifically for organic product makers.
           </p>
@@ -313,16 +377,18 @@ export default async function HomePage() {
                 <item.icon size={26} />
               </div>
               <h3 className="text-lg font-black text-forest dark:text-cream">{item.title}</h3>
-              <p className="mt-3 text-xs sm:text-sm leading-relaxed text-ink/65 dark:text-cream/65">{item.text}</p>
+              <p className="mt-3 text-xs sm:text-sm leading-relaxed text-ink/65 dark:text-cream/65">
+                {item.text}
+              </p>
             </div>
           ))}
         </div>
       </Section>
 
-      {/* 7. Testimonials Section with Add Review Action */}
-      <TestimonialsSection />
+      {/* 8. Student Reviews Section with Images & Upgraded Form */}
+      <TestimonialsSection initialReviews={reviews} />
 
-      {/* 8. Call to Action */}
+      {/* Call to Action */}
       <Section className="pb-8 sm:pb-16">
         <JoinAcademyCta />
       </Section>

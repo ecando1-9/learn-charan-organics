@@ -2,6 +2,7 @@ import { AdminConfigNotice } from "@/components/admin/admin-config-notice";
 import { createAdminClient, getAdminClientConfigError } from "@/lib/supabase/admin";
 import { StudentsClient } from "@/components/admin/students-client";
 import { syncAuthUsersToLmsProfiles } from "@/lib/supabase/profile";
+import { getPreEnrollmentDurationFallback } from "@/lib/enrollment-expiry";
 
 export const dynamic = "force-dynamic";
 
@@ -30,12 +31,21 @@ export default async function AdminStudentsPage() {
 
   const admin = createAdminClient();
 
-  const [profilesRes, enrollmentsRes] = await Promise.all([
+  const [profilesRes, enrollmentsRes, coursesRes, preEnrollmentsRes] = await Promise.all([
     admin
       .from("lms_profiles")
       .select("id, full_name, email, role, suspended, created_at")
       .order("created_at", { ascending: false }),
     admin.from("lms_enrollments").select("user_id, status"),
+    admin
+      .from("lms_courses")
+      .select("id, title, price_inr, slug, is_free")
+      .order("sort_order", { ascending: true }),
+    admin
+      .from("lms_pre_enrollments")
+      .select("*")
+      .eq("status", "pending")
+      .order("created_at", { ascending: false }),
   ]);
 
   const rawProfiles = profilesRes.data ?? [];
@@ -65,6 +75,25 @@ export default async function AdminStudentsPage() {
     };
   });
 
+  const courses = (coursesRes.data ?? []).map((c: any) => ({
+    id: c.id,
+    title: c.title,
+    price_inr: Number(c.price_inr) || 0,
+    slug: c.slug,
+    is_free: Boolean(c.is_free),
+  }));
+
+  const pendingPreEnrollments = (preEnrollmentsRes.data ?? []).map((pe: any) => ({
+    id: pe.id,
+    email: pe.email,
+    course_ids: (pe.course_ids ?? []) as string[],
+    granted_by: pe.granted_by ?? null,
+    note: pe.note ?? null,
+    duration_days: getPreEnrollmentDurationFallback(pe.email, pe.duration_days),
+    status: pe.status ?? "pending",
+    created_at: pe.created_at ?? new Date().toISOString(),
+  }));
+
   return (
     <div className="space-y-6">
       <div>
@@ -73,7 +102,11 @@ export default async function AdminStudentsPage() {
           Monitor student signups, check active enrollments, and manage access settings.
         </p>
       </div>
-      <StudentsClient initialStudents={students} />
+      <StudentsClient
+        initialStudents={students}
+        courses={courses}
+        pendingPreEnrollments={pendingPreEnrollments}
+      />
     </div>
   );
 }

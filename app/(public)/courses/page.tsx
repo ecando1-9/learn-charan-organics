@@ -21,8 +21,10 @@ export default async function CoursesPage() {
   const pendingIdSet = new Set(pendingData.pendingCourseIds);
 
   const coursesWithEnrollmentStatus = courses.map((course) => {
-    const isEnrolled = Boolean(course.id && enrolledIdSet.has(course.id));
+    const isFree = course.price === 0 || Boolean(course.isFree);
+    const isEnrolled = !isFree && Boolean(course.id && enrolledIdSet.has(course.id));
     const isPending =
+      !isFree &&
       !isEnrolled &&
       Boolean(
         pendingData.allCoursesPending ||
@@ -53,14 +55,14 @@ export default async function CoursesPage() {
   });
 
   return (
-    <Section className="pb-24">
+    <Section className="pt-6 pb-24 sm:pt-10 lg:pt-12">
       <div className="max-w-3xl">
-        <p className="font-bold uppercase tracking-[0.18em] text-leaf">Course Catalog</p>
-        <h1 className="mt-2 text-4xl font-black text-forest dark:text-cream sm:text-5xl">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-leaf">Course Catalog</p>
+        <h1 className="mt-1.5 text-2xl font-black text-forest dark:text-cream sm:text-4xl tracking-tight">
           Find the right natural product course.
         </h1>
       </div>
-      <div className="mt-8">
+      <div className="mt-5 sm:mt-6">
         <CourseFilters courses={coursesWithEnrollmentStatus} />
       </div>
     </Section>

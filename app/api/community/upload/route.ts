@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       url: cloudinaryResult.url,
+      fileUrl: cloudinaryResult.url,
       fileName: file.name,
       fileType: file.type,
       fileSize: file.size,

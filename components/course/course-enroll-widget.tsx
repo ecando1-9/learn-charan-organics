@@ -17,9 +17,10 @@ import {
   User as UserIcon,
   MessageCircle,
   Zap,
+  Calendar,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatISTDate } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import { syncUserProfile } from "@/app/actions/sync-profile";
 import { checkCoursePendingStatus } from "@/app/actions/enrollment";
@@ -31,6 +32,10 @@ interface Props {
   basePrice: number;
   variants?: CourseDurationVariant[];
   isAuthenticated?: boolean;
+  isUpcoming?: boolean;
+  launchDate?: string | null;
+  isExpired?: boolean;
+  expiredAt?: string | null;
 }
 
 export function CourseEnrollWidget({
@@ -38,6 +43,10 @@ export function CourseEnrollWidget({
   basePrice,
   variants = [],
   isAuthenticated = false,
+  isUpcoming = false,
+  launchDate,
+  isExpired = false,
+  expiredAt = null,
 }: Props) {
   const router = useRouter();
 
@@ -60,6 +69,8 @@ export function CourseEnrollWidget({
 
   const [pendingInfo, setPendingInfo] = useState<{
     isPending: boolean;
+    isRejected?: boolean;
+    adminNote?: string;
     utrNumber?: string;
     amount?: number;
     courseTitle?: string;
@@ -70,8 +81,8 @@ export function CourseEnrollWidget({
       if (res) {
         if (res.isEnrolled) {
           router.refresh();
-        } else if (res.isPending) {
-          setPendingInfo(res);
+        } else if (res.isPending || (res as any).isRejected) {
+          setPendingInfo(res as any);
         }
       }
     });
@@ -103,7 +114,7 @@ export function CourseEnrollWidget({
     router.push(targetEnrollUrl);
   }
 
-  async function handleModalAuth(e: React.FormEvent) {
+  async function handleAuthSubmit(e: React.FormEvent) {
     e.preventDefault();
     setAuthLoading(true);
     setAuthError(null);
@@ -112,83 +123,61 @@ export function CourseEnrollWidget({
     const supabase = createClient();
 
     try {
-      if (authTab === "register") {
-        const { data, error: signUpErr } = await supabase.auth.signUp({
+      if (authTab === "login") {
+        const { data, error } = await supabase.auth.signInWithPassword({
           email: authEmail.trim(),
           password: authPassword,
-          options: {
-            data: { full_name: authFullName.trim() },
-            emailRedirectTo: `${typeof window !== "undefined" ? window.location.origin : ""}/auth/callback?next=${encodeURIComponent(targetEnrollUrl)}`,
-          },
         });
-        if (signUpErr) {
-          setAuthError(signUpErr.message);
+
+        if (error) {
+          setAuthError(error.message);
           setAuthLoading(false);
           return;
         }
+
         if (data.user) {
           try {
             await syncUserProfile();
           } catch (_) {}
+          setAuthSuccessMsg("Signed in successfully! Redirecting to checkout…");
+          setTimeout(() => {
+            router.push(targetEnrollUrl);
+          }, 600);
         }
-        if (data.session) {
-          setShowAuthModal(false);
+      } else {
+        const { data, error } = await supabase.auth.signUp({
+          email: authEmail.trim(),
+          password: authPassword,
+          options: {
+            data: {
+              full_name: authFullName.trim() || undefined,
+            },
+          },
+        });
+
+        if (error) {
+          setAuthError(error.message);
           setAuthLoading(false);
-          router.push(targetEnrollUrl);
-          router.refresh();
           return;
         }
-        setAuthSuccessMsg("Account created! Please verify your email or sign in below.");
-        setAuthTab("login");
-        setAuthLoading(false);
-        return;
+
+        if (data.user) {
+          try {
+            await syncUserProfile();
+          } catch (_) {}
+          setAuthSuccessMsg("Account created successfully! Proceeding to checkout…");
+          setTimeout(() => {
+            router.push(targetEnrollUrl);
+          }, 800);
+        }
       }
-
-      // Login
-      const { data, error: signInErr } = await supabase.auth.signInWithPassword({
-        email: authEmail.trim(),
-        password: authPassword,
-      });
-
-      if (signInErr) {
-        setAuthError(signInErr.message);
-        setAuthLoading(false);
-        return;
-      }
-
-      if (data.user) {
-        try {
-          await syncUserProfile();
-        } catch (_) {}
-      }
-
-      setShowAuthModal(false);
-      setAuthLoading(false);
-      router.push(targetEnrollUrl);
-      router.refresh();
     } catch (err: any) {
-      setAuthError(err?.message || "Authentication failed. Please try again.");
+      setAuthError(err?.message || "An unexpected error occurred. Please try again.");
       setAuthLoading(false);
     }
   }
 
-  async function handleModalGoogleLogin() {
-    setAuthLoading(true);
-    setAuthError(null);
-    const supabase = createClient();
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    if (typeof window !== "undefined") {
-      sessionStorage.setItem("authRedirectNext", targetEnrollUrl);
-    }
-    const { error: oAuthErr } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${origin}/auth/callback` },
-    });
-    if (oAuthErr) {
-      setAuthError(oAuthErr.message);
-      setAuthLoading(false);
-    }
-  }
+  const formattedLaunch = launchDate ? formatISTDate(launchDate, true) : null;
 
   if (pendingInfo?.isPending) {
     return (
@@ -213,11 +202,11 @@ export function CourseEnrollWidget({
             <Zap size={14} className="text-leaf" /> Want Immediate Access?
           </p>
           <p className="text-[11px] text-ink/75 dark:text-cream/75 leading-relaxed">
-            Connect with admissions on WhatsApp to get this course unlocked in <strong>under 5 minutes</strong>!
+            Connect with admissions on WhatsApp to get this course unlocked right away!
           </p>
           <a
             href={`https://wa.me/${PAYMENT_CONFIG.supportWhatsapp}?text=${encodeURIComponent(
-              `Hello Charan Organics Academy, I have already submitted payment for "${pendingInfo.courseTitle || slug}" (UTR: ${pendingInfo.utrNumber || "Payment Proof"}). Please unlock immediate access for me.`
+              `Hello Charan Organics Academy, I have already submitted payment for "${slug}" (UTR: ${pendingInfo.utrNumber || "Payment Proof"}). Please unlock immediate access for me.`
             )}`}
             target="_blank"
             rel="noopener noreferrer"
@@ -238,11 +227,58 @@ export function CourseEnrollWidget({
 
   return (
     <div className="space-y-4">
+      {/* Access Expired Notice */}
+      {isExpired && (
+        <div className="rounded-2xl bg-rose-500/10 border-2 border-rose-500/35 p-4 text-xs sm:text-sm text-rose-900 dark:text-rose-200 space-y-1.5">
+          <div className="flex items-center gap-2 font-black text-rose-600 dark:text-rose-400">
+            <AlertCircle size={16} /> Your Course Access Expired
+          </div>
+          <p className="text-xs leading-relaxed opacity-95">
+            {expiredAt
+              ? `Your previous access ended on ${formatISTDate(expiredAt, true)}.`
+              : "Your course access duration has ended."}{" "}
+            If you wish to continue watching video lessons and download formulation PDFs, you can re-enroll below.
+          </p>
+        </div>
+      )}
+
+      {/* Rejected Submission Notice */}
+      {pendingInfo?.isRejected && (
+        <div className="rounded-2xl bg-red-500/10 border-2 border-red-500/30 p-4 text-xs sm:text-sm text-red-900 dark:text-red-200 space-y-1.5">
+          <div className="flex items-center gap-2 font-black text-red-600 dark:text-red-400">
+            <AlertCircle size={16} /> Previous Submission Update
+          </div>
+          <p className="text-xs leading-relaxed opacity-95">
+            Your previous request could not be verified. <strong>Reason: {pendingInfo.adminNote || "Payment details could not be matched."}</strong>
+          </p>
+          <p className="text-[11px] font-bold text-red-700 dark:text-red-300">
+            You can re-submit your enrollment with valid transaction proof below or chat with us directly on WhatsApp.
+          </p>
+        </div>
+      )}
+
+      {/* Upcoming Launch Notice Box */}
+      {isUpcoming && (
+        <div className="rounded-2xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border border-amber-500/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 space-y-1">
+          <div className="flex items-center gap-1.5 font-black text-amber-700 dark:text-amber-300">
+            <Sparkles size={14} className="text-amber-500" />
+            <span>Pre-Booking Open &middot; Early Access</span>
+          </div>
+          <p className="text-[11px] opacity-90 leading-relaxed">
+            {formattedLaunch ? (
+              <>Official launch date: <b className="text-amber-800 dark:text-amber-200">{formattedLaunch}</b>. Secure your early registration rate today!</>
+            ) : (
+              <>Pre-book now to lock in the special promotional pricing before course launch.</>
+            )}
+          </p>
+        </div>
+      )}
+
       {/* Price & Plan Count Header */}
       <div className="flex items-baseline justify-between border-b border-forest/10 pb-3 dark:border-white/10">
         <div>
           <span className="text-[11px] font-bold uppercase tracking-wider text-ink/50 dark:text-cream/50">
-            {variants.length > 1 ? "Selected Plan Price" : "Course Fee"}
+            {variants.length > 1 ? "Selected Plan Price" : isUpcoming ? "Pre-Booking Price" : "Course Fee"}
           </span>
           <div className="text-3xl font-black text-forest dark:text-cream leading-tight">
             {formatCurrency(activePlan.price)}
@@ -291,32 +327,33 @@ export function CourseEnrollWidget({
                     </div>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-black text-forest dark:text-cream text-xs sm:text-sm leading-snug">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs sm:text-sm font-black text-forest dark:text-cream">
                           {v.name}
                         </span>
-                        {v.isBestValue && (
-                          <span className="rounded-full bg-amber-500 text-white text-[9px] font-black px-2 py-0.5 shadow-sm">
-                            ⭐ BEST VALUE
-                          </span>
-                        )}
-                        {v.savingsLabel && (
-                          <span className="rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-[9px] font-black px-2 py-0.5 border border-emerald-300 dark:border-emerald-700">
-                            🔥 {v.savingsLabel}
+                        {v.badge && (
+                          <span
+                            className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                              v.isBestValue
+                                ? "bg-amber-400 text-stone-900 shadow-xs"
+                                : "bg-emerald-600 text-white"
+                            }`}
+                          >
+                            {v.badge}
                           </span>
                         )}
                       </div>
-                      {v.monthlyRate ? (
-                        <p className="text-[10px] text-ink/50 dark:text-cream/50 mt-0.5">
-                          Only ₹{v.monthlyRate}/month
+                      {v.savingsLabel && (
+                        <p className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                          {v.savingsLabel}
                         </p>
-                      ) : null}
+                      )}
                     </div>
                   </div>
 
                   <div className="text-right shrink-0">
-                    <span className="text-sm sm:text-base font-black text-leaf dark:text-emerald-400">
-                      ₹{v.price.toLocaleString("en-IN")}
+                    <span className="text-sm sm:text-base font-black text-forest dark:text-cream">
+                      {formatCurrency(v.price)}
                     </span>
                   </div>
                 </div>
@@ -331,17 +368,32 @@ export function CourseEnrollWidget({
         <span>💳 Instant UPI QR Checkout & Fast Manual Approval</span>
       </div>
 
-      {/* Primary Proceed CTA Button: Prompts Login First if Unauthenticated */}
+      {/* Primary Proceed CTA Button */}
       <div className="pt-1 space-y-2">
         <button
           type="button"
           onClick={handleEnrollClick}
-          className="w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-700/25 transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+          className={`w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
+            isUpcoming
+              ? "bg-amber-500 hover:bg-amber-600 shadow-amber-600/25"
+              : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-700/25"
+          }`}
         >
           <span className="flex items-center gap-2">
             <Lock size={16} />
             <span>
-              {isAuthenticated ? "Proceed to Checkout" : "Sign In to Enroll"} &middot; {formatCurrency(activePlan.price)}
+              {isAuthenticated
+                ? isUpcoming
+                  ? "Pre-Book Course Now"
+                  : isExpired
+                  ? "Re-Enroll in Course"
+                  : "Proceed to Checkout"
+                : isUpcoming
+                ? "Sign In to Pre-Book"
+                : isExpired
+                ? "Sign In to Re-Enroll"
+                : "Sign In to Enroll"}{" "}
+              &middot; {formatCurrency(activePlan.price)}
             </span>
           </span>
           <ArrowRight size={16} />
@@ -391,18 +443,24 @@ export function CourseEnrollWidget({
                   className="size-8 object-contain"
                 />
               </div>
-              <h3 className="text-xl font-black text-forest dark:text-cream">
-                {authTab === "login" ? "Sign In to Enroll" : "Create Student Account"}
-              </h3>
-              <p className="text-xs text-ink/60 dark:text-cream/60 max-w-xs mx-auto">
+              <h3 className="text-lg sm:text-xl font-black text-forest dark:text-cream">
                 {authTab === "login"
-                  ? "Log in so your masterclass, notes, and certificate unlock in your dashboard."
-                  : "Register in 30 seconds to proceed to checkout and secure your course enrollment."}
+                  ? isUpcoming
+                    ? "Sign In to Pre-Book"
+                    : "Sign In to Enroll"
+                  : isUpcoming
+                  ? "Create Student Account to Pre-Book"
+                  : "Create Student Account"}
+              </h3>
+              <p className="text-xs text-ink/60 dark:text-cream/60">
+                {isUpcoming
+                  ? "Link your pre-booking reservation to your personal student portal."
+                  : "Enrollments and certificates are tied to your personal student account."}
               </p>
             </div>
 
             {/* Tabs */}
-            <div className="grid grid-cols-2 p-1 rounded-2xl bg-forest/5 dark:bg-white/5 border border-forest/10 dark:border-white/10 text-xs font-bold">
+            <div className="grid grid-cols-2 rounded-2xl bg-forest/5 p-1 dark:bg-white/5">
               <button
                 type="button"
                 onClick={() => {
@@ -410,10 +468,10 @@ export function CourseEnrollWidget({
                   setAuthError(null);
                   setAuthSuccessMsg(null);
                 }}
-                className={`py-2 rounded-xl transition cursor-pointer ${
+                className={`rounded-xl py-2 text-xs font-bold transition cursor-pointer ${
                   authTab === "login"
-                    ? "bg-white text-forest shadow-xs dark:bg-stone-800 dark:text-cream"
-                    : "text-ink/60 dark:text-cream/60 hover:text-forest"
+                    ? "bg-white text-forest shadow-sm dark:bg-emerald-600 dark:text-white"
+                    : "text-ink/60 hover:text-forest dark:text-cream/60"
                 }`}
               >
                 Sign In
@@ -425,45 +483,21 @@ export function CourseEnrollWidget({
                   setAuthError(null);
                   setAuthSuccessMsg(null);
                 }}
-                className={`py-2 rounded-xl transition cursor-pointer ${
+                className={`rounded-xl py-2 text-xs font-bold transition cursor-pointer ${
                   authTab === "register"
-                    ? "bg-white text-forest shadow-xs dark:bg-stone-800 dark:text-cream"
-                    : "text-ink/60 dark:text-cream/60 hover:text-forest"
+                    ? "bg-white text-forest shadow-sm dark:bg-emerald-600 dark:text-white"
+                    : "text-ink/60 hover:text-forest dark:text-cream/60"
                 }`}
               >
-                Create Account
+                New Account
               </button>
             </div>
 
-            {/* Google OAuth Button */}
-            <button
-              type="button"
-              disabled={authLoading}
-              onClick={handleModalGoogleLogin}
-              className="flex w-full items-center justify-center gap-3 rounded-2xl border border-forest/15 dark:border-white/12 bg-white dark:bg-white/[0.06] px-4 py-2.5 text-xs font-bold text-ink dark:text-cream shadow-xs transition hover:bg-forest/5 disabled:opacity-60 cursor-pointer"
-            >
-              <svg width="16" height="16" viewBox="0 0 48 48">
-                <path fill="#FFC107" d="M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"/>
-                <path fill="#FF3D00" d="m6.306 14.691 6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"/>
-                <path fill="#4CAF50" d="M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238A11.91 11.91 0 0 1 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"/>
-                <path fill="#1976D2" d="M43.611 20.083H42V20H24v8h11.303a12.04 12.04 0 0 1-4.087 5.571l.003-.002 6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"/>
-              </svg>
-              <span>Continue with Google</span>
-            </button>
-
-            <div className="relative flex items-center gap-3">
-              <div className="flex-1 h-px bg-forest/10 dark:bg-white/10" />
-              <span className="text-[10px] font-bold uppercase tracking-wider text-ink/40 dark:text-cream/40">
-                Or with Email
-              </span>
-              <div className="flex-1 h-px bg-forest/10 dark:bg-white/10" />
-            </div>
-
             {/* Form */}
-            <form onSubmit={handleModalAuth} className="space-y-3">
+            <form onSubmit={handleAuthSubmit} className="space-y-3 pt-1">
               {authTab === "register" && (
                 <div>
-                  <label className="block text-[11px] font-bold text-forest dark:text-cream mb-1">
+                  <label className="block mb-1 text-[11px] font-bold text-ink/70 dark:text-cream/70 uppercase tracking-wide">
                     Full Name *
                   </label>
                   <input
@@ -471,14 +505,14 @@ export function CourseEnrollWidget({
                     required
                     value={authFullName}
                     onChange={(e) => setAuthFullName(e.target.value)}
-                    placeholder="e.g. Priyadarshini Sharma"
+                    placeholder="Enter your student name"
                     className="w-full rounded-2xl border border-forest/15 bg-linen px-3.5 py-2.5 text-xs font-semibold outline-none focus:border-leaf dark:bg-white/5 dark:border-white/15 dark:text-cream"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-[11px] font-bold text-forest dark:text-cream mb-1">
+                <label className="block mb-1 text-[11px] font-bold text-ink/70 dark:text-cream/70 uppercase tracking-wide">
                   Email Address *
                 </label>
                 <input
@@ -492,7 +526,7 @@ export function CourseEnrollWidget({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-forest dark:text-cream mb-1">
+                <label className="block mb-1 text-[11px] font-bold text-ink/70 dark:text-cream/70 uppercase tracking-wide">
                   Password *
                 </label>
                 <div className="relative flex items-center">

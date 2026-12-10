@@ -1,14 +1,15 @@
 "use client";
 
 import { useState } from "react";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatISTDate } from "@/lib/utils";
 import { parseDurationVariants } from "@/lib/course-variants";
 import { parsePdfResources } from "@/lib/course-pdfs";
 import type { AdminCourse } from "@/app/admin/courses/page";
 import { EditCourseModal } from "@/components/admin/course-create-form";
+import { CourseAccessManagerModal } from "@/components/admin/course-access-manager-modal";
 import {
-  Eye, EyeOff, ImageOff, Loader2, Sparkles, Youtube,
-  CheckSquare, Square, MoreVertical, Pencil, Trash2, CheckCircle2, X
+  Eye, EyeOff, ImageOff, Loader2, Sparkles, Youtube, Users,
+  CheckSquare, Square, MoreVertical, Pencil, Trash2, CheckCircle2, X, Clock, Calendar
 } from "lucide-react";
 import {
   toggleCourseVisibility,
@@ -18,11 +19,13 @@ import {
 } from "@/app/actions/courses";
 
 export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
-  const [activeTab, setActiveTab] = useState<"all" | "paid" | "free" | "hidden">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "upcoming" | "paid" | "free" | "hidden">("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [editingCourse, setEditingCourse] = useState<AdminCourse | null>(null);
+  const [accessModalOpen, setAccessModalOpen] = useState(false);
+  const [accessCourseId, setAccessCourseId] = useState<string | undefined>(undefined);
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -36,14 +39,16 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
     );
   }
 
+  const upcomingCount = courses.filter((c) => c.availability_status === "upcoming").length;
   const hiddenCount = courses.filter((c) => !c.published).length;
   const freeCount = courses.filter((c) => Boolean((c as any).is_free) || Number(c.price_inr) === 0).length;
-  const paidCount = courses.filter((c) => !Boolean((c as any).is_free) && Number(c.price_inr) > 0).length;
+  const paidCount = courses.filter((c) => !Boolean((c as any).is_free) && Number(c.price_inr) > 0 && c.availability_status !== "upcoming").length;
 
   const filteredCourses = courses.filter((c) => {
     if (activeTab === "hidden") return !c.published;
+    if (activeTab === "upcoming") return c.availability_status === "upcoming";
     const isFree = Boolean((c as any).is_free) || Number(c.price_inr) === 0;
-    if (activeTab === "paid") return !isFree;
+    if (activeTab === "paid") return !isFree && c.availability_status !== "upcoming";
     if (activeTab === "free") return isFree;
     return true;
   });
@@ -81,16 +86,14 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
   }
 
   async function handleSingleDelete(course: AdminCourse) {
-    if (!confirm(`Are you sure you want to delete "${course.title}"? This action cannot be undone.`)) {
-      return;
-    }
+    if (!confirm(`Delete "${course.title}"? This action cannot be undone.`)) return;
     setUpdatingId(course.id);
     setOpenMenuId(null);
     setMessage(null);
     const result = await deleteCourse(course.id);
     setUpdatingId(null);
     if (result.error) {
-      setMessage(`Delete error: ${result.error}`);
+      setMessage(`Delete failed: ${result.error}`);
     } else {
       window.location.reload();
     }
@@ -134,7 +137,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
         <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 w-fit">
           <button
             onClick={() => setActiveTab("all")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
               activeTab === "all"
                 ? "bg-forest text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-ink dark:hover:text-cream"
@@ -143,10 +146,22 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             All Courses ({courses.length})
           </button>
           <button
+            onClick={() => setActiveTab("upcoming")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              activeTab === "upcoming"
+                ? "bg-amber-500 text-white shadow-sm font-black"
+                : "text-ink/60 dark:text-cream/60 hover:text-amber-500"
+            }`}
+          >
+            <Clock size={14} />
+            <span>Upcoming (Pre-Booking)</span>
+            <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">{upcomingCount}</span>
+          </button>
+          <button
             onClick={() => setActiveTab("paid")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
               activeTab === "paid"
-                ? "bg-amber-500 text-white shadow-sm"
+                ? "bg-amber-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-amber-500"
             }`}
           >
@@ -156,7 +171,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
           </button>
           <button
             onClick={() => setActiveTab("free")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
               activeTab === "free"
                 ? "bg-emerald-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-emerald-500"
@@ -168,7 +183,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
           </button>
           <button
             onClick={() => setActiveTab("hidden")}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
               activeTab === "hidden"
                 ? "bg-red-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-red-500"
@@ -179,18 +194,32 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
           </button>
         </div>
 
-        {/* Select All checkbox */}
-        <button
-          onClick={toggleSelectAllFiltered}
-          className="inline-flex items-center gap-2 rounded-xl border border-forest/15 bg-white dark:bg-white/5 px-4 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 transition"
-        >
-          {allFilteredSelected ? (
-            <CheckSquare size={16} className="text-leaf" />
-          ) : (
-            <Square size={16} className="text-ink/40 dark:text-cream/40" />
-          )}
-          <span>{allFilteredSelected ? "Deselect All" : "Select All Courses"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setAccessCourseId(undefined);
+              setAccessModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2 text-xs font-black text-white shadow-sm transition cursor-pointer"
+          >
+            <Users size={15} />
+            <span>Manage Course Access</span>
+          </button>
+
+          {/* Select All checkbox */}
+          <button
+            onClick={toggleSelectAllFiltered}
+            className="inline-flex items-center gap-2 rounded-xl border border-forest/15 bg-white dark:bg-white/5 px-4 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 transition cursor-pointer"
+          >
+            {allFilteredSelected ? (
+              <CheckSquare size={16} className="text-leaf" />
+            ) : (
+              <Square size={16} className="text-ink/40 dark:text-cream/40" />
+            )}
+            <span>{allFilteredSelected ? "Deselect All" : "Select All Courses"}</span>
+          </button>
+        </div>
       </div>
 
       {/* Sticky Bulk Action Bar */}
@@ -200,142 +229,139 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             <span className="grid size-7 place-items-center rounded-full bg-white/20 text-xs font-black">
               {selectedIds.size}
             </span>
-            <span className="text-sm font-bold">
-              {selectedIds.size} course{selectedIds.size > 1 ? "s" : ""} selected
-            </span>
+            <span className="text-sm font-bold">Courses Selected</span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => handleBulkVisibility(false)}
-              disabled={bulkUpdating}
-              className="inline-flex items-center gap-1.5 rounded-full bg-amber-500 px-4 py-2 text-xs font-black text-white hover:bg-amber-600 transition disabled:opacity-50"
-            >
-              {bulkUpdating ? <Loader2 size={14} className="animate-spin" /> : <EyeOff size={14} />}
-              Hide Selected
-            </button>
-            <button
               onClick={() => handleBulkVisibility(true)}
               disabled={bulkUpdating}
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-2 text-xs font-black text-white hover:bg-emerald-700 transition disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 transition disabled:opacity-50 cursor-pointer"
             >
-              {bulkUpdating ? <Loader2 size={14} className="animate-spin" /> : <Eye size={14} />}
-              Unhide / Publish Selected
+              <Eye size={14} /> Unhide Selected
+            </button>
+            <button
+              onClick={() => handleBulkVisibility(false)}
+              disabled={bulkUpdating}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-white hover:bg-amber-600 transition disabled:opacity-50 cursor-pointer"
+            >
+              <EyeOff size={14} /> Hide Selected
             </button>
             <button
               onClick={handleBulkDelete}
               disabled={bulkUpdating}
-              className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-2 text-xs font-black text-white hover:bg-red-700 transition disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-red-700 transition disabled:opacity-50 cursor-pointer"
             >
-              {bulkUpdating ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
-              Delete Selected
+              <Trash2 size={14} /> Delete Selected
             </button>
             <button
               onClick={() => setSelectedIds(new Set())}
-              className="rounded-full bg-white/10 px-3 py-2 text-xs font-bold text-cream/80 hover:bg-white/20 transition"
+              className="p-2 text-white/60 hover:text-white transition cursor-pointer"
+              title="Clear selection"
             >
-              Cancel
+              <X size={16} />
             </button>
           </div>
         </div>
       )}
 
       {message && (
-        <p className="rounded-2xl bg-red-50 p-4 text-xs font-semibold text-red-600 dark:bg-red-950/30 dark:text-red-400">
-          {message}
-        </p>
+        <div className="rounded-2xl bg-forest/5 dark:bg-white/5 border border-forest/10 dark:border-white/10 p-4 text-xs font-semibold text-forest dark:text-cream flex items-center justify-between">
+          <span>{message}</span>
+          <button onClick={() => setMessage(null)} className="text-ink/40 hover:text-forest cursor-pointer">
+            <X size={14} />
+          </button>
+        </div>
       )}
 
+      {/* Courses Grid View */}
       {filteredCourses.length === 0 ? (
-        <div className="rounded-[2rem] bg-white dark:bg-white/5 shadow-soft p-10 text-center">
+        <div className="rounded-[2rem] bg-white dark:bg-white/5 shadow-soft p-12 text-center">
           <p className="text-sm font-semibold text-ink/60 dark:text-cream/60">
-            No courses found in this view.
+            No courses match the active filter.
           </p>
         </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {filteredCourses.map((course) => {
             const isSelected = selectedIds.has(course.id);
-            const isMenuOpen = openMenuId === course.id;
-            const isBunny = Boolean(course.bunny_video_id);
-            const isPremium = course.price_inr > 0 || isBunny;
             const isHidden = !course.published;
-
-            const thumb = course.thumbnail_url
-              || (course.youtube_url
-                ? `https://img.youtube.com/vi/${extractYtId(course.youtube_url)}/hqdefault.jpg`
-                : null);
+            const isBunny = Boolean(course.bunny_video_id);
+            const isUpcoming = course.availability_status === "upcoming";
+            const videoId = course.youtube_url ? extractYtId(course.youtube_url) : null;
+            const thumb = course.thumbnail_url || (videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null);
 
             return (
               <div
                 key={course.id}
-                className={`group relative rounded-[2rem] bg-white dark:bg-white/5 shadow-soft overflow-visible flex flex-col border transition-all ${
+                className={`group relative flex flex-col overflow-hidden rounded-[2rem] border transition-all duration-200 bg-white dark:bg-white/5 ${
                   isSelected
-                    ? "border-leaf ring-2 ring-leaf/40 shadow-lg"
-                    : isHidden
-                    ? "border-amber-500/40 opacity-95 bg-amber-500/5 dark:bg-amber-950/10"
-                    : "border-forest/5 dark:border-white/5"
+                    ? "border-emerald-600 ring-2 ring-emerald-500/20 shadow-md"
+                    : "border-forest/10 dark:border-white/10 shadow-soft hover:shadow-glass"
                 }`}
               >
-                {/* Thumbnail Header */}
-                <div className="relative aspect-video rounded-t-[2rem] bg-forest/5 dark:bg-white/5 overflow-hidden">
+                {/* Thumbnail Header Area */}
+                <div className="relative aspect-video w-full bg-black/10 overflow-hidden">
                   {thumb ? (
                     <img
                       src={thumb}
                       alt={course.title}
-                      className={`w-full h-full object-cover transition duration-300 ${
-                        isHidden ? "grayscale-[40%] opacity-80" : ""
-                      }`}
-                      onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      onError={(e) => {
+                        (e.target as HTMLImageElement).style.display = "none";
+                      }}
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center">
-                      <ImageOff size={32} className="text-ink/20 dark:text-cream/20" />
+                    <div className="flex h-full w-full items-center justify-center text-ink/30 dark:text-cream/30">
+                      <ImageOff size={32} />
                     </div>
                   )}
 
-                  {/* Multi-Select Checkbox Overlay (Top Left) */}
+                  {/* Checkbox Overlay */}
                   <button
                     onClick={() => toggleSelect(course.id)}
-                    className="absolute top-3 left-3 z-10 grid size-8 place-items-center rounded-xl bg-black/60 text-white backdrop-blur transition hover:scale-105"
-                    title={isSelected ? "Deselect course" : "Select course"}
+                    className="absolute top-3 left-3 grid size-7 place-items-center rounded-xl bg-black/60 backdrop-blur text-white hover:bg-black/80 transition cursor-pointer"
                   >
-                    {isSelected ? (
-                      <CheckSquare size={18} className="text-emerald-400" />
-                    ) : (
-                      <Square size={18} className="text-white/80" />
-                    )}
+                    {isSelected ? <CheckSquare size={16} className="text-leaf" /> : <Square size={16} />}
                   </button>
 
-                  {/* Three-Dots Options Menu Button (Top Right) */}
-                  <div className="absolute top-3 right-3 z-20">
+                  {/* Upcoming badge */}
+                  {isUpcoming && (
+                    <span className="absolute top-3 right-12 rounded-full bg-amber-500 text-white text-[10px] font-black px-2.5 py-0.5 shadow-md flex items-center gap-1 border border-amber-300/40">
+                      <Sparkles size={11} /> Pre-Booking
+                    </span>
+                  )}
+
+                  {/* 3-Dots Quick Action Menu */}
+                  <div className="absolute top-3 right-3">
                     <button
-                      onClick={() => setOpenMenuId(isMenuOpen ? null : course.id)}
-                      className="grid size-8 place-items-center rounded-xl bg-black/70 text-white backdrop-blur shadow-md hover:bg-black/90 transition"
-                      aria-label="More options"
+                      onClick={() => setOpenMenuId(openMenuId === course.id ? null : course.id)}
+                      className="grid size-7 place-items-center rounded-xl bg-black/60 backdrop-blur text-white hover:bg-black/80 transition cursor-pointer"
                     >
-                      <MoreVertical size={18} />
+                      <MoreVertical size={16} />
                     </button>
 
-                    {/* Three-Dots Dropdown Menu */}
-                    {isMenuOpen && (
-                      <div
-                        className="absolute right-0 mt-2 w-48 rounded-2xl bg-white dark:bg-[#0e1f18] p-2 shadow-2xl border border-forest/10 dark:border-white/10 z-50 text-xs space-y-1 animate-in fade-in zoom-in-95 duration-150"
-                        onMouseLeave={() => setOpenMenuId(null)}
-                      >
+                    {openMenuId === course.id && (
+                      <div className="absolute right-0 mt-1 w-44 rounded-2xl bg-white dark:bg-[#111e17] p-2 text-xs shadow-2xl border border-forest/10 dark:border-white/15 z-20 space-y-1 animate-in fade-in zoom-in-95">
                         <button
                           onClick={() => handleSingleToggle(course.id, course.published)}
-                          disabled={updatingId === course.id}
-                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream"
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream cursor-pointer"
                         >
-                          {updatingId === course.id ? (
-                            <Loader2 size={14} className="animate-spin" />
-                          ) : isHidden ? (
-                            <Eye size={14} className="text-emerald-600" />
-                          ) : (
-                            <EyeOff size={14} className="text-amber-500" />
-                          )}
-                          <span>{isHidden ? "Unhide / Publish" : "Hide Course"}</span>
+                          {isHidden ? <Eye size={14} className="text-emerald-500" /> : <EyeOff size={14} className="text-amber-500" />}
+                          <span>{isHidden ? "Make Visible" : "Hide (Draft)"}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            setAccessCourseId(course.id);
+                            setAccessModalOpen(true);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-emerald-700 dark:text-emerald-300 cursor-pointer"
+                        >
+                          <Users size={14} className="text-emerald-600" />
+                          <span>Manage Access</span>
                         </button>
 
                         <button
@@ -355,7 +381,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                             setOpenMenuId(null);
                             toggleSelect(course.id);
                           }}
-                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream"
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream cursor-pointer"
                         >
                           {isSelected ? <CheckSquare size={14} className="text-leaf" /> : <Square size={14} />}
                           <span>{isSelected ? "Deselect" : "Select for Bulk"}</span>
@@ -365,7 +391,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
 
                         <button
                           onClick={() => handleSingleDelete(course)}
-                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition"
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 transition cursor-pointer"
                         >
                           <Trash2 size={14} />
                           <span>Delete Course</span>
@@ -391,6 +417,11 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                     <h3 className="font-black text-forest dark:text-cream leading-tight line-clamp-2">
                       {course.title}
                     </h3>
+                    {isUpcoming && course.launch_date && (
+                      <div className="mt-1.5 text-[11px] font-bold text-amber-600 dark:text-amber-400 flex items-center gap-1">
+                        <Calendar size={12} /> Launches {formatISTDate(course.launch_date, true)}
+                      </div>
+                    )}
                     {course.description && (
                       <p className="mt-1 text-xs text-ink/55 dark:text-cream/55 line-clamp-2">
                         {course.description}
@@ -408,6 +439,8 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                         <span className="text-amber-500 font-bold">🐰 Bunny</span>
                       ) : course.youtube_url ? (
                         <span>📹 YouTube</span>
+                      ) : isUpcoming ? (
+                        <span className="text-amber-600 dark:text-amber-400 font-bold">⏳ Video pending</span>
                       ) : null}
                       {(() => {
                         const pdfCount = parsePdfResources(course.pdf_resources, course.pdf_url).length;
@@ -420,7 +453,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                     </div>
                   </div>
 
-                  {/* Configured Duration Plan Badges with Smart Pricing Badges */}
+                  {/* Configured Duration Plan Badges */}
                   {Array.isArray(course.duration_variants) && course.duration_variants.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-0.5">
                       {parseDurationVariants(course.duration_variants, course.price_inr).map((v) => (
@@ -445,11 +478,23 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                   )}
 
                   {/* Quick Action Buttons */}
-                  <div className="flex items-center gap-2 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccessCourseId(course.id);
+                        setAccessModalOpen(true);
+                      }}
+                      title="Manage enrolled students & add email tags"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600/12 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 hover:bg-emerald-600 hover:text-white py-2 px-3 text-xs font-black transition cursor-pointer active:scale-95"
+                    >
+                      <Users size={13} /> Access
+                    </button>
+
                     <button
                       onClick={() => handleSingleToggle(course.id, course.published)}
                       disabled={updatingId === course.id}
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-bold transition ${
+                      className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-bold transition cursor-pointer ${
                         isHidden
                           ? "bg-emerald-600 text-white hover:bg-emerald-700"
                           : "bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:bg-amber-400/20 dark:text-amber-300"
@@ -481,6 +526,20 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
         </div>
       )}
 
+      {/* Course Access & Tag Emails Manager */}
+      <CourseAccessManagerModal
+        isOpen={accessModalOpen}
+        onClose={() => setAccessModalOpen(false)}
+        courses={courses.map((c) => ({
+          id: c.id,
+          title: c.title,
+          slug: c.slug,
+          price_inr: Number(c.price_inr) || 0,
+          is_free: Boolean((c as any).is_free) || Number(c.price_inr) === 0,
+        }))}
+        initialCourseId={accessCourseId}
+      />
+
       {/* Editing Course Modal controlled by 3-dots or edit button */}
       {editingCourse && (
         <EditCourseModal
@@ -499,6 +558,8 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             thumbnailUrl: editingCourse.thumbnail_url ?? "",
             description: editingCourse.description ?? "",
             sortOrder: editingCourse.sort_order ?? 999,
+            availabilityStatus: (editingCourse.availability_status as any) || "available",
+            launchDate: editingCourse.launch_date || null,
           }}
           onDone={() => setEditingCourse(null)}
         />

@@ -1,0 +1,234 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  Calendar, CheckCircle2, Clock, Edit3, Eye, EyeOff, IndianRupee,
+  Loader2, Pencil, PlayCircle, Plus, Sparkles, Upload, Users, Video
+} from "lucide-react";
+import { formatCurrency, formatISTDate, isLaunchDateInFutureIST } from "@/lib/utils";
+import { EditCourseModal } from "@/components/admin/course-create-form";
+import { AddCourseModal } from "@/components/admin/course-create-form";
+
+export type UpcomingCourseItem = {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  thumbnail_url: string | null;
+  youtube_url: string | null;
+  bunny_video_id: string | null;
+  pdf_url: string | null;
+  pdf_resources?: any;
+  price_inr: number;
+  price_1year_inr?: number | null;
+  duration_variants?: any;
+  published: boolean;
+  sort_order: number;
+  created_at: string;
+  availability_status: string;
+  launch_date: string | null;
+  preBookCount: number;
+  totalRevenueInr: number;
+  pendingRequestsCount: number;
+};
+
+export function AdminUpcomingCoursesClient({
+  courses,
+}: {
+  courses: UpcomingCourseItem[];
+}) {
+  const [editingCourse, setEditingCourse] = useState<UpcomingCourseItem | null>(null);
+
+  const totalPreBookings = courses.reduce((sum, c) => sum + c.preBookCount, 0);
+  const totalPreBookingRevenue = courses.reduce((sum, c) => sum + c.totalRevenueInr, 0);
+  const totalPending = courses.reduce((sum, c) => sum + c.pendingRequestsCount, 0);
+
+  return (
+    <div className="space-y-6">
+      {/* Overview Metric Stats */}
+      <div className="grid gap-4 sm:grid-cols-4">
+        <div className="rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-5 shadow-soft">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+            <Sparkles size={13} /> Upcoming Courses
+          </p>
+          <p className="mt-1 text-2xl font-black text-forest dark:text-cream">{courses.length}</p>
+          <p className="text-[11px] text-ink/50 dark:text-cream/50 mt-0.5">Open for pre-booking</p>
+        </div>
+
+        <div className="rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-5 shadow-soft">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+            <Users size={13} /> Paid Pre-Bookings
+          </p>
+          <p className="mt-1 text-2xl font-black text-forest dark:text-cream">{totalPreBookings}</p>
+          <p className="text-[11px] text-ink/50 dark:text-cream/50 mt-0.5">Students enrolled</p>
+        </div>
+
+        <div className="rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-5 shadow-soft">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-leaf dark:text-leaf flex items-center gap-1.5">
+            <IndianRupee size={13} /> Pre-Booking Revenue
+          </p>
+          <p className="mt-1 text-2xl font-black text-forest dark:text-cream">{formatCurrency(totalPreBookingRevenue)}</p>
+          <p className="text-[11px] text-ink/50 dark:text-cream/50 mt-0.5">Collected from early registrations</p>
+        </div>
+
+        <div className="rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-5 shadow-soft">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-orange-600 dark:text-orange-400 flex items-center gap-1.5">
+            <Clock size={13} /> Pending Verifications
+          </p>
+          <p className="mt-1 text-2xl font-black text-forest dark:text-cream">{totalPending}</p>
+          <p className="text-[11px] text-ink/50 dark:text-cream/50 mt-0.5">Awaiting review in Enrollments</p>
+        </div>
+      </div>
+
+      {/* Main List */}
+      {courses.length === 0 ? (
+        <div className="rounded-[2.5rem] bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-12 text-center space-y-4 shadow-soft">
+          <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-amber-500/10 text-amber-500">
+            <Clock size={28} />
+          </div>
+          <div>
+            <h3 className="text-lg font-black text-forest dark:text-cream">No Upcoming Courses Created Yet</h3>
+            <p className="text-xs text-ink/60 dark:text-cream/60 max-w-md mx-auto mt-1 leading-relaxed">
+              Create an upcoming course with a future launch date to start accepting pre-bookings before uploading video files.
+            </p>
+          </div>
+          <div className="pt-2">
+            <AddCourseModal defaultUpcoming />
+          </div>
+        </div>
+      ) : (
+        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {courses.map((course) => {
+            const hasVideo = Boolean(course.youtube_url || course.bunny_video_id);
+            const isFuture = isLaunchDateInFutureIST(course.launch_date);
+
+            return (
+              <div
+                key={course.id}
+                className="group relative flex flex-col overflow-hidden rounded-[2rem] border border-forest/10 dark:border-white/10 bg-white dark:bg-white/5 shadow-soft hover:shadow-glass transition"
+              >
+                {/* Thumbnail Header */}
+                <div className="relative aspect-video w-full bg-black/10 overflow-hidden">
+                  {course.thumbnail_url ? (
+                    <img
+                      src={course.thumbnail_url}
+                      alt={course.title}
+                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-ink/30 dark:text-cream/30">
+                      <Sparkles size={32} />
+                    </div>
+                  )}
+
+                  {/* Status Badges */}
+                  <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
+                    <span className="rounded-full bg-amber-500 text-white text-[10px] font-black px-3 py-1 shadow-md flex items-center gap-1 border border-amber-300/40">
+                      <Sparkles size={11} /> Pre-Booking Open
+                    </span>
+                    {!course.published && (
+                      <span className="rounded-full bg-red-600 text-white text-[10px] font-black px-2.5 py-0.5 shadow-md flex items-center gap-1">
+                        <EyeOff size={10} /> Draft
+                      </span>
+                    )}
+                  </div>
+
+                  <span className={`absolute bottom-3 left-3 rounded-full text-white text-[10px] font-black px-2.5 py-1 backdrop-blur-md shadow-md flex items-center gap-1 ${
+                    hasVideo ? "bg-emerald-600" : "bg-amber-600"
+                  }`}>
+                    <Video size={11} /> {hasVideo ? "Videos Linked" : "Videos Pending"}
+                  </span>
+                </div>
+
+                {/* Card Content */}
+                <div className="flex flex-col flex-1 p-5 space-y-4">
+                  <div>
+                    <h3 className="font-black text-forest dark:text-cream text-base leading-snug line-clamp-2">
+                      {course.title}
+                    </h3>
+
+                    {/* Launch Date Tag */}
+                    <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 dark:bg-amber-400/10 px-3 py-1.5 rounded-xl border border-amber-500/20 w-fit">
+                      <Calendar size={13} className="text-amber-500 shrink-0" />
+                      <span>
+                        {course.launch_date ? `Launches ${formatISTDate(course.launch_date, true)}` : "Launch date not configured"}
+                      </span>
+                    </div>
+
+                    {course.description && (
+                      <p className="mt-2 text-xs text-ink/60 dark:text-cream/60 line-clamp-2">
+                        {course.description}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Pre-Booking Performance Stats */}
+                  <div className="grid grid-cols-3 gap-2 py-3 px-3.5 rounded-2xl bg-linen dark:bg-white/5 border border-forest/10 dark:border-white/10 text-center">
+                    <div>
+                      <p className="text-[10px] font-bold text-ink/50 dark:text-cream/50 uppercase">Enrolled</p>
+                      <p className="text-base font-black text-forest dark:text-cream">{course.preBookCount}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-ink/50 dark:text-cream/50 uppercase">Fee</p>
+                      <p className="text-base font-black text-forest dark:text-cream">{formatCurrency(course.price_inr)}</p>
+                    </div>
+                    <div>
+                      <p className="text-[10px] font-bold text-ink/50 dark:text-cream/50 uppercase">Revenue</p>
+                      <p className="text-base font-black text-emerald-600 dark:text-emerald-400">{formatCurrency(course.totalRevenueInr)}</p>
+                    </div>
+                  </div>
+
+                  {/* Quick Action Buttons */}
+                  <div className="flex items-center gap-2 pt-1 mt-auto">
+                    <button
+                      type="button"
+                      onClick={() => setEditingCourse(course)}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-forest hover:bg-leaf text-white px-4 py-2.5 text-xs font-black shadow-sm transition active:scale-95 cursor-pointer"
+                    >
+                      <Pencil size={13} /> Edit / Upload Videos
+                    </button>
+
+                    <Link
+                      href={`/courses/${course.slug}`}
+                      target="_blank"
+                      className="grid size-9 place-items-center rounded-full bg-forest/5 hover:bg-forest/10 dark:bg-white/10 text-forest dark:text-cream transition cursor-pointer"
+                      title="Preview public course details page"
+                    >
+                      <Eye size={15} />
+                    </Link>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Edit Course Modal */}
+      {editingCourse && (
+        <EditCourseModal
+          course={{
+            id: editingCourse.id,
+            slug: editingCourse.slug,
+            title: editingCourse.title,
+            youtubeUrl: editingCourse.youtube_url ?? "",
+            bunnyVideoId: editingCourse.bunny_video_id ?? "",
+            pdfUrl: editingCourse.pdf_url ?? "",
+            pdfResources: editingCourse.pdf_resources,
+            price: editingCourse.price_inr,
+            price1Year: editingCourse.price_1year_inr ? Number(editingCourse.price_1year_inr) : undefined,
+            durationVariants: editingCourse.duration_variants,
+            published: editingCourse.published ?? true,
+            thumbnailUrl: editingCourse.thumbnail_url ?? "",
+            description: editingCourse.description ?? "",
+            sortOrder: editingCourse.sort_order ?? 1,
+            availabilityStatus: "upcoming",
+            launchDate: editingCourse.launch_date,
+          }}
+          onDone={() => setEditingCourse(null)}
+        />
+      )}
+    </div>
+  );
+}

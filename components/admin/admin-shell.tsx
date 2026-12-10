@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   Award, BarChart3, BookOpen, CreditCard, FileText, Globe, Home,
   MessageSquare, PlayCircle, ReceiptText, ShieldAlert, Users, Users2, Youtube,
-  ShieldCheck,
+  ShieldCheck, Sparkles, Megaphone, Image as ImageIcon, MessageSquareHeart, Settings
 } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
 import { LogoutButton } from "@/components/logout-button";
@@ -15,10 +15,18 @@ import { cn } from "@/lib/utils";
 
 const logoUrl = "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
 
-// 1. Core LMS Business & Project Objects (Top Priority)
-const mainNav = [
+// 1. Core LMS Course & Content Management (Top Priority)
+const courseNav = [
   { href: "/admin", label: "Overview", icon: Home },
   { href: "/admin/courses", label: "Courses", icon: BookOpen },
+  { href: "/admin/upcoming-courses", label: "Upcoming Courses", icon: Sparkles },
+  { href: "/admin/announcements", label: "Announcements", icon: Megaphone },
+  { href: "/admin/banners", label: "Banner Management", icon: ImageIcon },
+  { href: "/admin/reviews", label: "Student Reviews", icon: MessageSquareHeart },
+];
+
+// 2. Student & Financial Operations
+const operationsNav = [
   { href: "/admin/students", label: "Students", icon: Users },
   { href: "/admin/enrollments", label: "Enrollments", icon: ReceiptText },
   { href: "/admin/payments", label: "Payments", icon: CreditCard },
@@ -30,8 +38,9 @@ const mainNav = [
   { href: "/admin/comments", label: "Comments", icon: MessageSquare },
 ];
 
-// 2. System Utilities, Analytics & Logs (Bottom Tools Section)
+// 3. System Utilities, Analytics & Logs (Bottom Tools Section)
 const systemNav = [
+  { href: "/admin/settings", label: "Admin Settings", icon: Settings },
   { href: "/admin/traffic", label: "Web Traffic", icon: Globe },
   { href: "/admin/analytics", label: "Video Analytics", icon: PlayCircle },
   { href: "/admin/logs", label: "System Logs", icon: ShieldAlert },
@@ -51,13 +60,40 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
         {/* Scrollable nav area */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Main Operations Section */}
+          {/* Academy Management Section */}
           <div>
             <p className="px-3 text-[10px] font-black uppercase tracking-wider text-forest/40 dark:text-cream/40 mb-2">
-              Main Operations
+              Academy & Promotions
             </p>
             <nav className="grid gap-1">
-              {mainNav.map((item) => {
+              {courseNav.map((item) => {
+                const isActive = pathname === item.href;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      "flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-xs font-bold transition-all",
+                      isActive
+                        ? "bg-forest text-white shadow-sm dark:bg-emerald-600"
+                        : "text-ink/70 hover:bg-linen hover:text-forest dark:text-cream/70 dark:hover:bg-white/10 dark:hover:text-cream"
+                    )}
+                  >
+                    <item.icon size={17} className={isActive ? "text-white" : "text-forest/70 dark:text-emerald-400"} />
+                    {item.label}
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+
+          {/* Student Operations Section */}
+          <div className="pt-2 border-t border-forest/10 dark:border-white/10">
+            <p className="px-3 text-[10px] font-black uppercase tracking-wider text-forest/40 dark:text-cream/40 mb-2">
+              Operations & Students
+            </p>
+            <nav className="grid gap-1">
+              {operationsNav.map((item) => {
                 const isActive = pathname === item.href;
                 return (
                   <Link
@@ -109,7 +145,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         {/* ── Admin Profile Card (bottom of sidebar) ── */}
         <div className="shrink-0 border-t border-forest/10 dark:border-white/10 p-4">
           <div className="flex items-center gap-3 rounded-2xl bg-forest/5 dark:bg-white/5 px-4 py-3">
-            {/* Logo as avatar */}
             <div className="relative size-10 shrink-0 overflow-hidden rounded-full bg-forest/10 dark:bg-white/10 border-2 border-forest/20 dark:border-white/20 flex items-center justify-center">
               <Image
                 src={logoUrl}
@@ -137,7 +172,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <main className="xl:pl-72">
         {/* Top Header — logo on left, actions on right */}
         <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-forest/10 bg-[#f4f7f1]/90 px-4 backdrop-blur-xl sm:px-6 dark:border-white/10 dark:bg-[#07140f]/90">
-          {/* Brand logo (visible on mobile; on desktop sidebar already shows it) */}
           <div className="flex items-center gap-3 xl:hidden">
             <BrandLogo href="/admin" compact />
             <div>
@@ -146,7 +180,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
-          {/* On desktop — show page breadcrumb */}
           <div className="hidden xl:flex items-center gap-3">
             <div className="grid size-8 place-items-center rounded-full bg-forest/10 dark:bg-white/10">
               <ShieldCheck size={16} className="text-forest dark:text-leaf" />
@@ -176,7 +209,13 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile Bottom Navigation Bar (Top 5 Core Items) */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 grid grid-cols-5 gap-1 border-t border-forest/10 bg-white/95 px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-xl xl:hidden dark:border-white/10 dark:bg-[#0c1f17]/95">
-        {mainNav.slice(0, 5).map((item) => {
+        {[
+          { href: "/admin", label: "Overview", icon: Home },
+          { href: "/admin/courses", label: "Courses", icon: BookOpen },
+          { href: "/admin/upcoming-courses", label: "Upcoming", icon: Sparkles },
+          { href: "/admin/announcements", label: "Announce", icon: Megaphone },
+          { href: "/admin/banners", label: "Banners", icon: ImageIcon },
+        ].map((item) => {
           const isActive = pathname === item.href;
           return (
             <Link

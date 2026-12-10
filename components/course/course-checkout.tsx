@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
+import { parseDurationDaysFromText } from "@/lib/duration-utils";
 import { submitEnrollmentRequest } from "@/app/actions/enrollment";
 import { syncUserProfile } from "@/app/actions/sync-profile";
 import {
@@ -503,9 +504,18 @@ export function CourseCheckout({
     setUploadStatusText("Submitting payment verification details…");
 
     const courseIds = [...selected];
+    const courseDurations: Record<
+      string,
+      { planId: string; planName: string; durationDays: number | null }
+    > = {};
     const courseTitles = selectedCourses
       .map((c) => {
         const v = getCourseActiveVariant(c);
+        courseDurations[c.id] = {
+          planId: v.id,
+          planName: v.name,
+          durationDays: parseDurationDaysFromText(v.name),
+        };
         return `${c.title} (${v.name})`;
       })
       .join(", ");
@@ -513,6 +523,7 @@ export function CourseCheckout({
     const formData = new FormData();
     courseIds.forEach((id) => formData.append("course_ids", id));
     formData.set("course_titles", courseTitles);
+    formData.set("course_durations", JSON.stringify(courseDurations));
     formData.set("amount", String(totalAmount));
     formData.set("utr_number", utr.trim());
     formData.set("selected_all", String(selected.size === courses.length && courses.length > 0));

@@ -1,16 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
-  CheckCircle2, Clock, Globe2, Lock, PlayCircle, Sparkles, FileText, Award, Download, MessageCircle, Zap,
+  CheckCircle2, Clock, Globe2, Lock, PlayCircle, Sparkles, FileText, Award, MessageCircle, Zap, Calendar,
 } from "lucide-react";
-import { getCourseBySlug } from "@/lib/course-data";
+import { getCourseBySlug, formatISTDate, isLaunchDateInFutureIST } from "@/lib/course-data";
 import { formatCurrency } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/ui/section";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkUserIsAdmin } from "@/lib/supabase/profile";
+import {
+  getEffectiveEnrollmentExpiry,
+  isEnrollmentExpired,
+  resolveEnrollmentWithRequestFallback,
+} from "@/lib/enrollment-expiry";
 import { CourseReviews } from "@/components/course/course-reviews";
 import { CourseEnrollWidget } from "@/components/course/course-enroll-widget";
+import { CoursePdfActions } from "@/components/course/protected-pdf-viewer";
+import { getUserSavedPdfEntries } from "@/lib/saved-pdfs";
+import { makeSavedPdfKey } from "@/lib/saved-pdfs-keys";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
 
 export const dynamic = "force-dynamic";
@@ -39,30 +48,40 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   const isFree = course.price === 0 || (dbCourse && Number(dbCourse.price_inr) === 0);
 
   let isEnrolled = false;
+  let isExpired = false;
+  let expiredAt: string | null = null;
+  let effectiveExpiry: string | null = null;
   let hasPendingRequest = false;
   let matchingRequest: any = null;
   let isAdmin = false;
 
   if (user && dbCourse) {
     const admin = createAdminClient();
-    const { data: profile } = await admin
-      .from("lms_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle();
-    isAdmin = profile?.role === "admin";
+    isAdmin = await checkUserIsAdmin(user.id, user.email);
 
-    const { data: enroll } = await admin
+    const { data: rawEnroll } = await admin
       .from("lms_enrollments")
-      .select("id")
+      .select("*")
       .eq("user_id", user.id)
       .eq("course_id", dbCourse.id)
-      .eq("status", "active")
       .maybeSingle();
 
+    const enroll = await resolveEnrollmentWithRequestFallback(admin, rawEnroll);
+
     if (enroll) {
-      isEnrolled = true;
-    } else if (!isFree) {
+      effectiveExpiry = getEffectiveEnrollmentExpiry(enroll);
+      isExpired =
+        enroll.status === "expired" ||
+        (enroll.status === "active" && isEnrollmentExpired(enroll));
+
+      if (isExpired) {
+        expiredAt = effectiveExpiry;
+      } else if (enroll.status === "active") {
+        isEnrolled = true;
+      }
+    }
+
+    if (!isEnrolled && !isFree) {
       // Use admin client to reliably check pending requests without RLS restrictions
       const { data: reqs } = await admin
         .from("lms_enrollment_requests")
@@ -72,22 +91,29 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
         .order("requested_at", { ascending: false });
 
       if (reqs && reqs.length > 0) {
+        const minReqTime = isExpired && expiredAt ? new Date(expiredAt).getTime() : 0;
         matchingRequest = reqs.find(
           (r: any) =>
-            r.selected_all ||
-            (Array.isArray(r.course_ids) && (r.course_ids.includes(dbCourse.id) || (course.id && r.course_ids.includes(course.id)))) ||
-            (typeof r.course_title === "string" && r.course_title.toLowerCase().includes(course.title.toLowerCase()))
+            (!minReqTime || new Date(r.requested_at).getTime() >= minReqTime) &&
+            (r.selected_all ||
+              (Array.isArray(r.course_ids) && (r.course_ids.includes(dbCourse.id) || (course.id && r.course_ids.includes(course.id)))) ||
+              (typeof r.course_title === "string" && r.course_title.toLowerCase().includes(course.title.toLowerCase())))
         );
         hasPendingRequest = Boolean(matchingRequest);
       }
     }
   }
 
-  const hasAccess = isEnrolled || isFree || isAdmin;
+  const isUpcomingLocked = Boolean(course.isUpcoming && isLaunchDateInFutureIST(course.launchDate) && !isAdmin);
+  const hasAccess = (isEnrolled && !isUpcomingLocked) || isFree || isAdmin;
   const pdfResources = (course.pdfResources && course.pdfResources.length > 0)
     ? course.pdfResources
-    : (course.pdfUrl ? [{ id: "pdf_1", title: `${course.title} Formulation Guide`, url: course.pdfUrl }] : []);
+    : (course.pdfUrl ? [{ id: "pdf_primary", title: `${course.title} Formulation Handbook`, url: course.pdfUrl }] : []);
   const hasPdf = pdfResources.length > 0;
+  const savedEntries = user ? await getUserSavedPdfEntries(user.id) : [];
+  const savedPdfKeys = savedEntries
+    .filter((e) => e.courseSlug === course.slug)
+    .map((e) => makeSavedPdfKey(e.courseSlug, e.pdfId));
 
   return (
     <>
@@ -98,7 +124,11 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-white/10 px-4 py-1.5 text-sm font-bold">{course.category}</span>
-              {isFree ? (
+              {course.isUpcoming ? (
+                <span className="rounded-full bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-1.5 text-sm font-black text-white shadow-md flex items-center gap-1.5">
+                  <Sparkles size={14} /> Coming Soon &middot; Pre-Booking Open
+                </span>
+              ) : isFree ? (
                 <span className="rounded-full bg-leaf px-4 py-1.5 text-sm font-black text-white">
                   🎁 FREE Course
                 </span>
@@ -115,10 +145,16 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
             <div className="mt-6 flex flex-wrap gap-4 text-sm font-semibold text-cream/80">
               <span className="flex items-center gap-1.5">
                 <PlayCircle size={17} />
-                {isFree ? "Free video class" : "1 protected video"}
+                {course.isUpcoming ? "Video lessons launching soon" : isFree ? "Free video class" : "1 protected video"}
               </span>
               <span className="flex items-center gap-1.5"><Clock size={17} /> {course.duration}</span>
               <span className="flex items-center gap-1.5"><Globe2 size={17} /> {course.language}</span>
+              {course.isUpcoming && course.launchDate && (
+                <span className="flex items-center gap-1.5 text-amber-300 font-bold">
+                  <Calendar size={17} className="text-amber-400" />
+                  <span>Launches {formatISTDate(course.launchDate, true)}</span>
+                </span>
+              )}
             </div>
             <p className="mt-4 text-sm text-cream/60">
               Instructor: <strong className="text-cream">{course.instructor}</strong>
@@ -136,11 +172,15 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                   <PlayCircle size={28} className="translate-x-0.5" />
                 </div>
               </div>
-              {isFree && (
+              {course.isUpcoming ? (
+                <span className="absolute top-3 left-3 rounded-full bg-amber-500 px-3 py-1 text-xs font-black text-white shadow flex items-center gap-1">
+                  <Sparkles size={12} /> Pre-Booking Open
+                </span>
+              ) : isFree ? (
                 <span className="absolute top-3 left-3 rounded-full bg-leaf px-3 py-1 text-xs font-black text-white shadow">
                   FREE
                 </span>
-              )}
+              ) : null}
             </div>
 
             <div className="p-3 space-y-3 mt-1">
@@ -163,13 +203,17 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                 </div>
               )}
 
-              {/* ── PAID COURSE: not enrolled, no pending ── */}
+              {/* ── PAID COURSE: not enrolled (or expired), no pending ── */}
               {!isFree && !isEnrolled && !hasPendingRequest && (
                 <CourseEnrollWidget
                   slug={course.slug}
                   basePrice={course.price}
                   variants={course.durationVariants}
                   isAuthenticated={Boolean(user)}
+                  isUpcoming={course.isUpcoming}
+                  launchDate={course.launchDate}
+                  isExpired={isExpired}
+                  expiredAt={expiredAt}
                 />
               )}
 
@@ -218,20 +262,48 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                 </div>
               )}
 
-              {/* ── ENROLLED (paid or free enrolled user) ── */}
-              {isEnrolled && (
+              {/* ── ENROLLED (paid course only) ── */}
+              {!isFree && isEnrolled && (
                 <div className="space-y-3">
-                  <div className="rounded-2xl bg-leaf/10 border border-leaf/20 p-4 text-sm text-leaf">
-                    <div className="flex items-center gap-2 font-black mb-1">
-                      <CheckCircle2 size={16} /> Enrolled & Active
+                  {isUpcomingLocked ? (
+                    <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 text-sm text-emerald-800 dark:text-emerald-200 space-y-1">
+                      <div className="flex items-center gap-2 font-black text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 size={16} /> Pre-Booking Confirmed &amp; Active
+                      </div>
+                      <p className="text-xs leading-relaxed opacity-90">
+                        Your seat is reserved! Official launch date: <b>{formatISTDate(course.launchDate, true)}</b>. Video access will unlock automatically on launch date.
+                      </p>
                     </div>
-                    <p className="text-xs leading-5 text-leaf/80">
-                      You have full access to this course content and resources.
-                    </p>
-                  </div>
-                  <Link href={`/learn/${course.slug}/main-video`} className="block">
+                  ) : (
+                    <div className="rounded-2xl bg-leaf/10 border border-leaf/20 p-4 text-sm text-leaf">
+                      <div className="flex items-center gap-2 font-black mb-1">
+                        <CheckCircle2 size={16} /> Enrolled &amp; Active
+                      </div>
+                      <p className="text-xs leading-5 text-leaf/80">
+                        You have full access to this course content and resources.
+                      </p>
+                      {effectiveExpiry && (
+                        <p className="text-[11px] font-bold text-amber-700 dark:text-amber-300 mt-1.5 flex items-center gap-1">
+                          <Clock size={12} /> Access valid until {formatISTDate(effectiveExpiry, true)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  <Link
+                    href={isUpcomingLocked ? `/dashboard/courses` : `/learn/${course.slug}/main-video`}
+                    className="block"
+                  >
                     <Button className="w-full gap-2">
-                      <PlayCircle size={18} /> Start Learning
+                      {isUpcomingLocked ? (
+                        <>
+                          <CheckCircle2 size={18} /> View in My Courses
+                        </>
+                      ) : (
+                        <>
+                          <PlayCircle size={18} /> Start Learning
+                        </>
+                      )}
                     </Button>
                   </Link>
                 </div>
@@ -315,57 +387,60 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                       </div>
                       <p className="mt-1 text-xs text-ink/65 dark:text-cream/65 leading-relaxed">
                         {hasAccess
-                          ? "Official batch measurements, formulation percentages, raw material sourcing, and safety checklists. 1-click download available for enrolled students."
+                          ? "Official batch measurements, formulation percentages, raw material sourcing, and safety checklists. View inside our protected reader or save to your PDFs library."
                           : "Official batch measurements, formula percentages, raw material handling, and safety specifications. Strictly unlocked upon enrollment."}
                       </p>
                     </div>
                   </div>
                 </div>
 
-                {/* PDF Materials Grid */}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {pdfResources.map((pdf, idx) => (
-                    <div
-                      key={pdf.id || idx}
-                      className="flex flex-col justify-between rounded-2xl border border-forest/10 bg-linen/40 p-4 dark:border-white/10 dark:bg-white/5 space-y-3 hover:border-leaf/30 transition shadow-xs"
-                    >
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="grid size-6 place-items-center rounded-full bg-forest/10 text-[10px] font-black text-forest dark:bg-white/10 dark:text-cream shrink-0">
-                            {idx + 1}
-                          </span>
-                          <h3 className="text-sm font-bold text-forest dark:text-cream leading-tight">
-                            {pdf.title}
-                          </h3>
+                {/* PDF Materials Grid (View Only + Save to My PDFs) */}
+                {hasAccess ? (
+                  <CoursePdfActions
+                    courseId={course.id}
+                    courseSlug={course.slug}
+                    courseTitle={course.title}
+                    pdfs={pdfResources}
+                    hasAccess={true}
+                    initialSavedKeys={savedPdfKeys}
+                    viewerEmail={user?.email ?? null}
+                    variant="detail-grid"
+                  />
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {pdfResources.map((pdf, idx) => (
+                      <div
+                        key={pdf.id || idx}
+                        className="flex flex-col justify-between rounded-2xl border border-forest/10 bg-linen/40 p-4 dark:border-white/10 dark:bg-white/5 space-y-3 hover:border-leaf/30 transition shadow-xs"
+                      >
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="grid size-6 place-items-center rounded-full bg-forest/10 text-[10px] font-black text-forest dark:bg-white/10 dark:text-cream shrink-0">
+                              {idx + 1}
+                            </span>
+                            <h3 className="text-sm font-bold text-forest dark:text-cream leading-tight">
+                              {pdf.title}
+                            </h3>
+                          </div>
+                          {pdf.description && (
+                            <p className="text-xs text-ink/60 dark:text-cream/60 pl-8 leading-relaxed">
+                              {pdf.description}
+                            </p>
+                          )}
                         </div>
-                        {pdf.description && (
-                          <p className="text-xs text-ink/60 dark:text-cream/60 pl-8 leading-relaxed">
-                            {pdf.description}
-                          </p>
-                        )}
-                      </div>
 
-                      <div className="pt-2 pl-8 flex items-center gap-2">
-                        {hasAccess ? (
-                          <a
-                            href={`/api/courses/${course.slug}/pdf?id=${encodeURIComponent(pdf.id)}&download=true`}
-                            download={pdf.title ? `${pdf.title}.pdf` : `${course.title}-notes.pdf`}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-forest px-3.5 py-1.5 text-xs font-bold text-white shadow-soft hover:bg-leaf transition active:scale-95"
-                          >
-                            <Download size={13} /> Download PDF
-                          </a>
-                        ) : (
+                        <div className="pt-2 pl-8 flex items-center gap-2">
                           <Link
                             href={`/enroll?course=${course.slug}`}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-forest/10 hover:bg-forest/20 text-forest dark:bg-white/10 dark:text-cream px-3.5 py-1.5 text-xs font-bold transition"
                           >
                             <Lock size={12} /> Unlock with Enrollment
                           </Link>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 

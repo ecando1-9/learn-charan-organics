@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getDefaultLmsRole } from "@/lib/supabase/profile";
+import { getDefaultLmsRole } from "@/lib/supabase/roles";
 
 type CookieToSet = {
   name: string;

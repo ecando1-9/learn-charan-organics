@@ -3,6 +3,7 @@ import { getPublishedCourses, getUserEnrolledCourseIds } from "@/lib/course-data
 import { getUserEnrolledCoursesWithProgress } from "@/app/actions/progress";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { claimPreEnrollments } from "@/lib/pre-enrollments";
 
 export default async function MyCoursesPage() {
   const supabase = await createClient();
@@ -10,6 +11,7 @@ export default async function MyCoursesPage() {
 
   let pendingRequests: any[] = [];
   if (user) {
+    await claimPreEnrollments(user);
     try {
       const admin = createAdminClient();
       const { data: reqs } = await admin
@@ -30,15 +32,36 @@ export default async function MyCoursesPage() {
     getUserEnrolledCoursesWithProgress(),
   ]);
 
+  const allProgress = progressRes.data || [];
+  const activeProgress = allProgress.filter((p) => !p.isExpired);
+  const expiredProgress = allProgress.filter((p) => p.isExpired);
+  const expiredIdSet = new Set(expiredProgress.map((p) => p.courseId));
+
   const enrolledIdSet = new Set(enrolledIds);
 
   const enrolledCourses = allCourses
-    .filter((course) => course.id && enrolledIdSet.has(course.id))
+    .filter(
+      (course) =>
+        course.id &&
+        enrolledIdSet.has(course.id) &&
+        course.price > 0 &&
+        !course.isFree
+    )
     .map((course) => ({
       ...course,
       isEnrolled: true,
       isPremium: true,
     }));
+
+  const expiredCourses = allCourses
+    .filter((course) => course.id && expiredIdSet.has(course.id))
+    .map((course) => {
+      const p = expiredProgress.find((ep) => ep.courseId === course.id);
+      return {
+        ...course,
+        expiresAt: p?.expiresAt ?? null,
+      };
+    });
 
   const freeCourses = allCourses
     .filter((course) => course.price === 0 || Boolean(course.isFree))
@@ -51,8 +74,9 @@ export default async function MyCoursesPage() {
   return (
     <MyLearningView
       enrolledCourses={enrolledCourses}
+      expiredCourses={expiredCourses}
       freeCourses={freeCourses}
-      progressList={progressRes.data || []}
+      progressList={activeProgress}
       pendingRequests={pendingRequests}
     />
   );

@@ -1,6 +1,14 @@
 import { AdminConfigNotice } from "@/components/admin/admin-config-notice";
 import { createAdminClient, getAdminClientConfigError } from "@/lib/supabase/admin";
 import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
+import { syncAuthUsersToLmsProfiles } from "@/lib/supabase/profile";
+import {
+  calculateExpiresAt,
+  getPreEnrollmentDurationFallback,
+  getRequestCourseDurationsFallback,
+  isEnrollmentExpired,
+  resolvePlanFromRequestData,
+} from "@/lib/enrollment-expiry";
 import {
   AdminEnrollmentsClient,
   type EnrollmentRequestItem,
@@ -17,6 +25,12 @@ export default async function AdminEnrollmentsPage() {
 
   const admin = createAdminClient();
 
+  try {
+    await syncAuthUsersToLmsProfiles();
+  } catch (syncErr) {
+    console.warn("[AdminEnrollmentsPage] Auto-sync auth users notice:", syncErr);
+  }
+
   // 1. Fetch all enrollment requests directly via admin client
   const { data: rawRequests } = await admin
     .from("lms_enrollment_requests")
@@ -25,10 +39,10 @@ export default async function AdminEnrollmentsPage() {
 
   const requestItems = rawRequests ?? [];
 
-  // 2. Fetch active enrollments table
+  // 2. Fetch enrollments table (select * to include expires_at when migrated)
   const { data: rawActiveEnrollments } = await admin
     .from("lms_enrollments")
-    .select("id, user_id, course_id, enrolled_at, status, amount_paid_inr")
+    .select("*")
     .order("enrolled_at", { ascending: false });
 
   const activeItems = rawActiveEnrollments ?? [];
@@ -142,10 +156,34 @@ export default async function AdminEnrollmentsPage() {
       approvedAmountByUserCourse.set(r.user_id, userAmountMap);
     });
 
-  // 6. Build active enrollments list grouped by LMS student
+  // 6. Build active enrollments list grouped by LMS student (excluding expired enrollments)
+  const approvedRequestsList = requestItems.filter((r: any) =>
+    ["approved", "active"].includes(r.status ?? "")
+  );
   const activeByUser = new Map<string, any[]>();
   activeItems
-    .filter((a: any) => (a.status ?? "active") === "active")
+    .map((a: any) => {
+      if (a.expires_at !== undefined && a.expires_at !== null) return a;
+      const req = approvedRequestsList.find(
+        (r: any) =>
+          r.user_id === a.user_id &&
+          (r.selected_all || (Array.isArray(r.course_ids) && r.course_ids.includes(a.course_id)))
+      );
+      if (req && a.enrolled_at) {
+        const storedDurs = req.course_durations || getRequestCourseDurationsFallback(req.id);
+        const resolved = resolvePlanFromRequestData({
+          courseDurations: storedDurs,
+          courseTitleField: req.course_title,
+          courseId: a.course_id,
+          courseTitle: courseMap.get(a.course_id)?.title || null,
+        });
+        if (resolved.durationDays && resolved.durationDays > 0) {
+          return { ...a, expires_at: calculateExpiresAt(resolved.durationDays, a.enrolled_at) };
+        }
+      }
+      return a;
+    })
+    .filter((a: any) => (a.status ?? "active") === "active" && !isEnrollmentExpired(a))
     .forEach((a: any) => {
       activeByUser.set(a.user_id, [...(activeByUser.get(a.user_id) ?? []), a]);
     });
@@ -174,6 +212,49 @@ export default async function AdminEnrollmentsPage() {
     };
   });
 
+  // 7. Fetch all published/active courses and all registered students for manual access modal
+  const [{ data: rawAllCourses }, { data: rawAllProfiles }, { data: rawPreEnrollments }] =
+    await Promise.all([
+      admin
+        .from("lms_courses")
+        .select("id, title, price_inr, slug, is_free")
+        .order("sort_order", { ascending: true }),
+      admin
+        .from("lms_profiles")
+        .select("id, full_name, email")
+        .order("created_at", { ascending: false }),
+      admin
+        .from("lms_pre_enrollments")
+        .select("*")
+        .eq("status", "pending")
+        .order("created_at", { ascending: false }),
+    ]);
+
+  const allAvailableCourses = (rawAllCourses ?? []).map((c: any) => ({
+    id: c.id,
+    title: c.title,
+    price_inr: Number(c.price_inr) || 0,
+    slug: c.slug,
+    is_free: Boolean(c.is_free),
+  }));
+
+  const allStudents = (rawAllProfiles ?? []).map((p: any) => ({
+    id: p.id,
+    full_name: p.full_name || null,
+    email: p.email || "",
+  }));
+
+  const pendingPreEnrollments = (rawPreEnrollments ?? []).map((pe: any) => ({
+    id: pe.id,
+    email: pe.email,
+    course_ids: (pe.course_ids ?? []) as string[],
+    granted_by: pe.granted_by ?? null,
+    note: pe.note ?? null,
+    duration_days: getPreEnrollmentDurationFallback(pe.email, pe.duration_days),
+    status: pe.status ?? "pending",
+    created_at: pe.created_at ?? new Date().toISOString(),
+  }));
+
   return (
     <div className="space-y-6">
       <div>
@@ -191,6 +272,9 @@ export default async function AdminEnrollmentsPage() {
       <AdminEnrollmentsClient
         initialRequests={requests}
         initialActiveStudents={activeEnrollments}
+        allCourses={allAvailableCourses}
+        allStudents={allStudents}
+        initialPreEnrollments={pendingPreEnrollments}
       />
     </div>
   );

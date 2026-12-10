@@ -1,13 +1,19 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CheckCircle2, List, MessageCircle, PlayCircle, Lock, X, Loader2, Download } from "lucide-react";
+import Link from "next/link";
+import {
+  CheckCircle2, List, MessageCircle, PlayCircle, Lock, X, Loader2,
+  Award, Sparkles, ExternalLink, PartyPopper
+} from "lucide-react";
 import type { Course, Lesson } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { BunnyPlayer } from "@/components/course/bunny-player";
 import { AntiTheft } from "@/components/course/anti-theft";
 import { toggleLessonCompletion } from "@/app/actions/progress";
+import { LessonDiscussion } from "@/components/course/lesson-discussion";
+import { CoursePdfActions } from "@/components/course/protected-pdf-viewer";
+import { getUserSavedPdfKeysAction } from "@/app/actions/saved-pdfs";
 
 export function VideoPlayer({
   course,
@@ -24,10 +30,15 @@ export function VideoPlayer({
   const [showPlaylist, setShowPlaylist] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [togglingCompletion, setTogglingCompletion] = useState(false);
+  const [certificateCelebration, setCertificateCelebration] = useState<{
+    show: boolean;
+    courseTitle: string;
+  } | null>(null);
+  const [savedPdfKeys, setSavedPdfKeys] = useState<string[]>([]);
 
   const pdfResources = (course.pdfResources && course.pdfResources.length > 0)
     ? course.pdfResources
-    : (course.pdfUrl ? [{ id: "pdf_1", title: `${course.title} Notes`, url: course.pdfUrl }] : []);
+    : (course.pdfUrl ? [{ id: "pdf_primary", title: `${course.title} Formulation Handbook`, url: course.pdfUrl }] : []);
 
   const [videoSource, setVideoSource] = useState<{
     type: "cloudinary" | "youtube" | "bunny";
@@ -38,6 +49,12 @@ export function VideoPlayer({
   } | null>(null);
   const [loadingVideo, setLoadingVideo] = useState(true);
   const [videoError, setVideoError] = useState<string | null>(null);
+
+  useEffect(() => {
+    getUserSavedPdfKeysAction(course.slug).then((keys) => {
+      setSavedPdfKeys(keys);
+    }).catch(() => {});
+  }, [course.slug]);
 
   useEffect(() => {
     const supabase = createClient();
@@ -71,14 +88,61 @@ export function VideoPlayer({
 
   async function handleToggleCompletion() {
     const courseId = course.id || course.slug;
-    const lessonSlug = lesson.slug || "main-video";
+    const lessonId = lesson.id || lesson.slug || "main-video";
     setTogglingCompletion(true);
     const nextState = !isCompleted;
     setIsCompleted(nextState);
-    await toggleLessonCompletion(courseId, lessonSlug, nextState);
+
+    const res = await toggleLessonCompletion(courseId, lessonId, nextState);
     setTogglingCompletion(false);
+
+    if (res && "eligibleForCertificate" in res && res.eligibleForCertificate) {
+      setCertificateCelebration({
+        show: true,
+        courseTitle: res.courseTitle || course.title,
+      });
+    }
   }
 
+  // Active watch heartbeat tracking
+  useEffect(() => {
+    if (!videoSource) return;
+
+    // Send watch heartbeat every 20 seconds
+    const interval = window.setInterval(() => {
+      fetch("/api/log/watch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          courseSlug: course.slug,
+          lessonSlug: lesson.slug,
+          videoType: videoSource.type,
+          watchDurationSeconds: 20,
+          completed: false,
+        }),
+      }).catch(() => {});
+    }, 20000);
+
+    // Listen for ended message from Bunny iframe or player embed
+    function handleMessage(event: MessageEvent) {
+      if (
+        event.data === "ended" ||
+        event.data?.type === "ended" ||
+        event.data?.event === "ended"
+      ) {
+        if (!isCompleted) {
+          handleToggleCompletion();
+        }
+      }
+    }
+
+    window.addEventListener("message", handleMessage);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("message", handleMessage);
+    };
+  }, [videoSource, course.slug, lesson.slug, isCompleted]);
 
   useEffect(() => {
     let active = true;
@@ -121,12 +185,12 @@ export function VideoPlayer({
     fetch(`/api/video/stream?courseSlug=${encodeURIComponent(course.slug)}&lessonSlug=${encodeURIComponent(lesson.slug)}`)
       .then((res) => {
         if (!res.ok) {
-          if (res.status === 401 || res.status === 403) {
-            window.location.href = "/unauthorized";
+          if (res.status === 401) {
+            window.location.href = `/login?redirectTo=${encodeURIComponent(window.location.pathname)}`;
             return null;
           }
           return res.json().then((d) => {
-            throw new Error(d.error || "Failed to load video");
+            throw new Error(d.error || "Unable to play video for this course.");
           });
         }
         return res.json();
@@ -146,10 +210,6 @@ export function VideoPlayer({
       active = false;
     };
   }, [course.slug, lesson.slug]);
-
-  useEffect(() => {
-    // Video watch analytics are powered directly by Bunny Stream CDN API (0 Supabase logs)
-  }, [videoSource, loadingVideo, course.slug, course.title, lesson.slug, lesson.title]);
 
   const PlaylistPanel = () => (
     <div className="flex h-full flex-col">
@@ -193,7 +253,42 @@ export function VideoPlayer({
     <div className="flex flex-1 flex-col bg-[#07140f] text-cream lg:grid lg:grid-cols-[1fr_360px] min-h-[calc(100vh-4rem)]">
       {/* Main video area */}
       <main className="flex flex-col">
-        {/* Video */}
+        {/* Certificate Unlocked Celebration Modal / Banner */}
+        {certificateCelebration && certificateCelebration.show && (
+          <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xl animate-in slide-in-from-top duration-500">
+            <div className="flex items-center gap-3">
+              <div className="grid size-11 place-items-center rounded-2xl bg-white/20 text-white shadow-inner shrink-0">
+                <Award size={24} />
+              </div>
+              <div>
+                <p className="font-black text-sm sm:text-base flex items-center gap-1.5">
+                  <span>🎉 Certificate Unlocked!</span>
+                  <span className="rounded-full bg-white/25 text-[10px] font-black px-2 py-0.5">Verified</span>
+                </p>
+                <p className="text-xs text-white/90 mt-0.5 leading-snug">
+                  Congratulations! You have completed over 70% of <strong>{certificateCelebration.courseTitle}</strong>. Your verifiable certificate is ready.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+              <Link
+                href="/dashboard/certificates"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white text-forest hover:bg-cream px-4 py-2 text-xs font-black shadow-md transition active:scale-95"
+              >
+                <Sparkles size={14} className="text-leaf" /> View Certificate →
+              </Link>
+              <button
+                onClick={() => setCertificateCelebration(null)}
+                className="grid size-8 place-items-center rounded-full bg-white/10 hover:bg-white/20 text-white transition cursor-pointer"
+                title="Dismiss"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Video Container */}
         <div
           className="relative w-full bg-black flex items-center justify-center"
           style={{ aspectRatio: "16/9" }}
@@ -205,9 +300,17 @@ export function VideoPlayer({
               <p className="text-sm font-bold text-cream/70">Securing stream...</p>
             </div>
           ) : videoError ? (
-            <div className="text-center p-6 max-w-sm">
-              <div className="text-clay text-3xl mb-2">⚠️</div>
+            <div className="text-center p-6 max-w-md space-y-3">
+              <div className="text-clay text-3xl">⚠️</div>
               <p className="text-sm font-bold text-red-400">{videoError}</p>
+              {videoError.toLowerCase().includes("expired") && (
+                <Link
+                  href={`/enroll?course=${course.slug}`}
+                  className="inline-flex items-center gap-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2 text-xs font-black transition"
+                >
+                  Re-Enroll Now →
+                </Link>
+              )}
             </div>
           ) : videoSource?.type === "cloudinary" ? (
             <video
@@ -218,6 +321,9 @@ export function VideoPlayer({
               controlsList="nodownload"
               playsInline
               disablePictureInPicture
+              onEnded={() => {
+                if (!isCompleted) handleToggleCompletion();
+              }}
             />
           ) : videoSource?.type === "bunny" ? (
             <iframe
@@ -252,7 +358,7 @@ export function VideoPlayer({
           <p className="flex-1 text-sm font-bold text-moss truncate">{course.title}</p>
           <button
             onClick={() => setShowPlaylist(true)}
-            className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-cream hover:bg-white/15 transition"
+            className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-xs font-bold text-cream hover:bg-white/15 transition cursor-pointer"
           >
             <List size={15} /> Lessons
           </button>
@@ -266,7 +372,7 @@ export function VideoPlayer({
             <Button
               onClick={handleToggleCompletion}
               disabled={togglingCompletion}
-              className={`w-full sm:w-auto py-2.5 sm:py-2 text-xs sm:text-sm font-bold transition-all ${
+              className={`w-full sm:w-auto py-2.5 sm:py-2 text-xs sm:text-sm font-bold transition-all cursor-pointer ${
                 isCompleted
                   ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                   : "bg-leaf hover:bg-moss text-white"
@@ -280,48 +386,25 @@ export function VideoPlayer({
               {isCompleted ? "Completed ✅" : "Mark complete"}
             </Button>
             {pdfResources.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
-                {isEnrolled ? (
-                  pdfResources.map((pdf, idx) => (
-                    <a
-                      key={pdf.id || idx}
-                      href={`/api/courses/${course.slug}/pdf?id=${encodeURIComponent(pdf.id)}&download=true`}
-                      download={pdf.title ? `${pdf.title}.pdf` : `${course.title}-formulation-${idx + 1}.pdf`}
-                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl sm:rounded-full bg-emerald-600 hover:bg-emerald-700 border border-emerald-500/40 px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-bold text-white transition shadow-sm active:scale-95"
-                      title={`Download ${pdf.title || "Formulation PDF"}`}
-                    >
-                      <Download size={15} /> Download {pdfResources.length > 1 ? (pdf.title || `PDF #${idx + 1}`) : "Formulation PDF"}
-                    </a>
-                  ))
-                ) : (
-                  <a
-                    href={`/enroll?course=${course.slug}`}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl sm:rounded-full bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 px-4 py-2.5 sm:py-2 text-xs sm:text-sm font-bold text-amber-300 transition shadow-sm"
-                    title="Enroll in this course to download formulation PDF"
-                  >
-                    <Lock size={14} className="text-amber-400" /> Unlock Formulation PDF with Enrollment
-                  </a>
-                )}
-              </div>
+              <CoursePdfActions
+                courseId={course.id}
+                courseSlug={course.slug}
+                courseTitle={course.title}
+                pdfs={pdfResources}
+                hasAccess={isEnrolled || course.price === 0}
+                initialSavedKeys={savedPdfKeys}
+                viewerEmail={student.email !== "student" ? student.email : null}
+                variant="player"
+              />
             )}
           </div>
 
           {/* Discussion */}
-          <section className="mt-8 rounded-[2rem] bg-white/8 p-4 sm:p-5">
-            <h2 className="flex items-center gap-2 text-lg font-black sm:text-xl">
-              <MessageCircle size={20} /> Lesson discussion
-            </h2>
-            <div className="mt-4 space-y-4">
-              <div className="rounded-2xl bg-white/10 p-4 text-sm">
-                <b>Instructor</b>
-                <p className="mt-2 text-cream/70">Post formulation questions here.</p>
-              </div>
-              <textarea
-                className="min-h-24 w-full rounded-2xl bg-white/10 p-4 text-sm outline-none placeholder:text-cream/40"
-                placeholder="Ask a question about this lesson"
-              />
-            </div>
-          </section>
+          <LessonDiscussion
+            courseSlug={course.slug}
+            lessonSlug={lesson.slug}
+            isEnrolled={isEnrolled}
+          />
 
           {/* Bottom padding for mobile nav */}
           <div className="h-20 lg:hidden" />
@@ -345,7 +428,6 @@ export function VideoPlayer({
           </div>
         </div>
       )}
-
 
       {/* Global Anti-Theft Wrapper */}
       <AntiTheft />

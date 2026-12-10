@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, GraduationCap, Home, Menu, Moon, Search, ShieldCheck, Sun, Users2, UserRound, X } from "lucide-react";
+import { BookOpen, FileText, GraduationCap, Home, Info, Mail, Menu, Moon, Newspaper, Search, ShieldCheck, Sun, Users2, UserRound, X } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -13,10 +13,11 @@ import { BrandLogo } from "@/components/brand-logo";
 import { NotificationsPopover } from "@/components/notifications-popover";
 
 const links = [
-  { href: "/courses", label: "Courses" },
-  { href: "/about", label: "Academy" },
-  { href: "/blog", label: "Articles" },
-  { href: "/contact", label: "Contact" }
+  { href: "/courses", label: "Courses", icon: BookOpen },
+  { href: "/pdfs", label: "PDFs", icon: FileText },
+  { href: "/about", label: "Academy", icon: Info },
+  { href: "/blog", label: "Articles", icon: Newspaper },
+  { href: "/contact", label: "Contact", icon: Mail }
 ];
 
 export function SiteHeader() {
@@ -264,6 +265,7 @@ export function SiteHeader() {
 
                         <Link href="/dashboard" onClick={() => setProfileOpen(false)} className="rounded-xl px-3 py-2 text-sm font-bold text-forest hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10 transition">Dashboard</Link>
                         <Link href="/dashboard/courses" onClick={() => setProfileOpen(false)} className="rounded-xl px-3 py-2 text-sm font-bold text-forest hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10 transition">My Learning</Link>
+                        <Link href="/pdfs" onClick={() => setProfileOpen(false)} className="rounded-xl px-3 py-2 text-sm font-bold text-forest hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10 transition">Course PDFs</Link>
                         <Link href="/dashboard/certificates" onClick={() => setProfileOpen(false)} className="rounded-xl px-3 py-2 text-sm font-bold text-forest hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10 transition">Certificates</Link>
                         <Link href="/dashboard/settings" onClick={() => setProfileOpen(false)} className="rounded-xl px-3 py-2 text-sm font-bold text-forest hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10 transition">Settings</Link>
                         <div className="mt-1 pt-1 border-t border-forest/10 dark:border-white/10">
@@ -303,16 +305,16 @@ export function SiteHeader() {
       {/* Mobile menu drawer — High z-index [80] ensures it is strictly above bottom navigation */}
       {menuOpen && (
         <div
-          className="fixed inset-0 z-[80] lg:hidden touch-none select-none overscroll-contain"
+          className="fixed inset-0 z-[80] lg:hidden select-none overscroll-contain"
           onClick={() => setMenuOpen(false)}
         >
           <div className="absolute inset-0 bg-black/60 backdrop-blur-sm touch-none" />
           <div
-            className="absolute right-0 top-0 h-full w-80 max-w-[88vw] bg-linen shadow-2xl dark:bg-[#0e1f18] flex flex-col overflow-y-auto overscroll-contain touch-pan-y"
+            className="relative ml-auto h-[100dvh] w-80 max-w-[88vw] bg-linen shadow-2xl dark:bg-[#0e1f18] flex flex-col overflow-y-auto overscroll-contain touch-pan-y"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer header */}
-            <div className="flex items-center justify-between border-b border-forest/10 px-5 py-5 dark:border-white/10 shrink-0">
+            <div className="flex items-center justify-between border-b border-forest/10 px-5 py-4 dark:border-white/10 shrink-0">
               <BrandLogo />
               <button
                 onClick={() => setMenuOpen(false)}
@@ -325,19 +327,31 @@ export function SiteHeader() {
 
             {/* Nav links */}
             <nav className="flex flex-col gap-1 p-4 shrink-0">
-              {links.map((link) => (
-                <Link
-                  key={link.href}
-                  href={link.href}
-                  onClick={() => setMenuOpen(false)}
-                  className={cn(
-                    "rounded-2xl px-4 py-3 text-sm font-semibold text-ink/75 transition hover:bg-forest/5 dark:text-cream/80 dark:hover:bg-white/10",
-                    pathname === link.href && "bg-forest/10 text-forest dark:bg-white/10 dark:text-white"
-                  )}
-                >
-                  {link.label}
-                </Link>
-              ))}
+              {links.map((link) => {
+                const Icon = link.icon;
+                const isActive = pathname === link.href || (link.href !== "/" && pathname?.startsWith(link.href + "/"));
+                return (
+                  <Link
+                    key={link.href}
+                    href={link.href}
+                    onClick={() => setMenuOpen(false)}
+                    className={cn(
+                      "flex items-center justify-between rounded-xl px-3.5 py-3 text-sm font-bold text-ink/80 transition hover:bg-forest/5 dark:text-cream/85 dark:hover:bg-white/10",
+                      isActive && "bg-forest/10 text-forest dark:bg-emerald-500/15 dark:text-emerald-300"
+                    )}
+                  >
+                    <span className="flex items-center gap-3">
+                      <Icon size={17} className={isActive ? "text-leaf" : "text-ink/55 dark:text-cream/60"} />
+                      <span>{link.label}</span>
+                    </span>
+                    {link.href === "/pdfs" && (
+                      <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-black text-emerald-700 dark:text-emerald-300">
+                        Course Notes
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
             </nav>
 
             {/* Bottom actions with generous bottom padding so Logout is 100% visible */}
@@ -382,6 +396,13 @@ export function SiteHeader() {
                     className="flex items-center gap-3 rounded-2xl bg-forest px-4 py-3 text-sm font-bold text-cream"
                   >
                     <BookOpen size={17} /> My Learning
+                  </Link>
+                  <Link
+                    href="/pdfs"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-forest transition hover:bg-forest/5 dark:text-cream dark:hover:bg-white/10"
+                  >
+                    <FileText size={17} /> Saved &amp; Course PDFs
                   </Link>
                   <Link
                     href="/dashboard/certificates"

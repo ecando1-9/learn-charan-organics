@@ -47,11 +47,11 @@ const nextConfig: NextConfig = {
     },
   },
 
-  // Security headers applied to all routes
+  // Security headers applied to page & API routes (excluding static assets)
   async headers() {
     return [
       {
-        source: "/(.*)",
+        source: "/((?!_next/static|_next/image|favicon.ico).*)",
         headers: securityHeaders,
       },
     ];

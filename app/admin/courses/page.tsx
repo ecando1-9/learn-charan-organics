@@ -20,6 +20,8 @@ export type AdminCourse = {
   created_at: string;
   sort_order: number;
   bunny_video_id?: string | null;
+  availability_status?: "available" | "upcoming" | string | null;
+  launch_date?: string | null;
 };
 
 export default async function AdminCoursesPage() {
@@ -49,7 +51,7 @@ export default async function AdminCoursesPage() {
         <div>
           <h1 className="text-3xl font-black text-forest dark:text-cream">Course Management</h1>
           <p className="mt-1 text-sm text-ink/60 dark:text-cream/60">
-            Create, edit, publish and manage course videos and PDFs.
+            Create, edit, publish and manage available and upcoming pre-booking courses.
           </p>
         </div>
         <AddCourseModal />

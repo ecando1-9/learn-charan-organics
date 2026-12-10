@@ -13,17 +13,22 @@ import {
   ArrowRight,
   ShieldCheck,
   Video,
+  AlertCircle,
+  RotateCcw,
 } from "lucide-react";
 import type { Course } from "@/lib/types";
 import type { UserCourseProgress } from "@/app/actions/progress";
+import { formatISTDate } from "@/lib/utils";
 
 export function MyLearningView({
   enrolledCourses,
+  expiredCourses = [],
   freeCourses,
   progressList,
   pendingRequests = [],
 }: {
   enrolledCourses: Course[];
+  expiredCourses?: (Course & { expiresAt?: string | null })[];
   freeCourses: Course[];
   progressList: UserCourseProgress[];
   pendingRequests?: any[];
@@ -55,7 +60,7 @@ export function MyLearningView({
       : [...enrolledCourses, ...freeCourses];
 
   return (
-    <div className="space-y-8">
+    <div className="w-full max-w-full min-w-0 space-y-8">
       {/* ── HEADER ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-forest/10 pb-5 dark:border-white/10">
         <div>
@@ -123,6 +128,51 @@ export function MyLearningView({
                   <span className="text-xs font-bold text-amber-700 dark:text-amber-300 flex items-center gap-1 bg-amber-100/80 dark:bg-amber-950/50 px-3 py-1.5 rounded-xl border border-amber-300 dark:border-amber-800/40">
                     <Clock size={13} /> Unlocking within 24-48 hrs
                   </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── EXPIRED COURSE ACCESS ALERT ── */}
+      {expiredCourses.length > 0 && (
+        <div className="rounded-[2.5rem] bg-gradient-to-r from-rose-500/15 via-rose-500/10 to-transparent p-6 sm:p-7 border-2 border-rose-400/50 shadow-soft space-y-4">
+          <div className="flex items-center gap-2.5">
+            <div className="grid size-10 place-items-center rounded-2xl bg-rose-600 text-white shadow-md">
+              <AlertCircle size={20} />
+            </div>
+            <div>
+              <span className="text-[10px] font-black uppercase tracking-wider text-rose-700 dark:text-rose-400 bg-rose-100 dark:bg-rose-950/60 px-2.5 py-0.5 rounded-full">
+                Access Expired
+              </span>
+              <h2 className="text-lg sm:text-xl font-black text-forest dark:text-cream mt-0.5">
+                Expired Course Access ({expiredCourses.length})
+              </h2>
+            </div>
+          </div>
+
+          <div className="grid gap-3">
+            {expiredCourses.map((course) => (
+              <div
+                key={course.id || course.slug}
+                className="rounded-2xl bg-white dark:bg-white/5 border border-rose-500/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs"
+              >
+                <div>
+                  <p className="font-black text-sm text-forest dark:text-cream">{course.title}</p>
+                  <p className="text-xs text-rose-600 dark:text-rose-400 mt-0.5 font-semibold">
+                    {course.expiresAt
+                      ? `Expired on ${formatISTDate(course.expiresAt, true)}.`
+                      : "Your course access duration has ended."}{" "}
+                    Re-enroll anytime to continue watching lessons and downloading PDFs.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link href={`/enroll?course=${course.slug}`}>
+                    <button className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2 text-xs font-black transition shadow-sm cursor-pointer">
+                      <RotateCcw size={13} /> Re-Enroll Now
+                    </button>
+                  </Link>
                 </div>
               </div>
             ))}
@@ -328,6 +378,11 @@ export function MyLearningView({
                             style={{ width: `${completionPct}%` }}
                           />
                         </div>
+                        {prog.expiresAt && (
+                          <p className="text-[10px] font-bold text-amber-600 dark:text-amber-400 pt-1 flex items-center gap-1">
+                            <Clock size={11} /> Access valid until {formatISTDate(prog.expiresAt, false)}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
