@@ -16,7 +16,9 @@ import {
   ZoomIn,
   ZoomOut,
   AlertCircle,
+  RotateCcw,
 } from "lucide-react";
+import { loadPdfJs, warmupPdfJs } from "@/lib/pdfjs-loader";
 import {
   getUserSavedPdfKeysAction,
   toggleSaveCoursePdfAction,
@@ -71,6 +73,7 @@ export function ProtectedPdfViewerModal({
   const [isSaved, setIsSaved] = useState(initialSaved);
   const [savingBookmark, setSavingBookmark] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
   const router = useRouter();
 
   const pagesContainerRef = useRef<HTMLDivElement>(null);
@@ -175,8 +178,7 @@ export function ProtectedPdfViewerModal({
           pdfBytes = rawBytes.slice();
         }
 
-        const pdfjsLib = await import("pdfjs-dist");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        const pdfjsLib = await loadPdfJs();
 
         const loadingTask = pdfjsLib.getDocument({
           data: pdfBytes,
@@ -207,7 +209,7 @@ export function ProtectedPdfViewerModal({
         pdfDocRef.current = null;
       }
     };
-  }, [isOpen, courseSlug, pdfId]);
+  }, [isOpen, courseSlug, pdfId, retryKey]);
 
   // Render pages to canvases whenever doc loads or zoom scale changes
   useEffect(() => {
@@ -423,41 +425,78 @@ export function ProtectedPdfViewerModal({
           </div>
         )}
 
-        {errorMsg && (
-          <div className="mx-auto max-w-md my-16 rounded-3xl border border-rose-500/30 bg-[#0d241a] p-6 text-center space-y-4 text-cream">
-            <AlertCircle size={32} className="mx-auto text-rose-400" />
-            <div className="space-y-1">
-              <p className="font-black text-base text-white">Cannot View PDF</p>
-              <p className="text-xs text-cream/75">{errorMsg}</p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {errorStatus === 401 ? (
-                <Link
-                  href={`/login?redirectTo=/courses/${courseSlug}`}
+        {errorMsg && (() => {
+          const isChunkError =
+            errorMsg.includes("Loading chunk") ||
+            errorMsg.includes("ChunkLoadError") ||
+            errorMsg.includes("dynamically imported module");
+          return (
+            <div className="mx-auto max-w-md my-16 rounded-3xl border border-rose-500/30 bg-[#0d241a] p-6 text-center space-y-4 text-cream">
+              <AlertCircle size={32} className="mx-auto text-rose-400" />
+              <div className="space-y-1.5">
+                <p className="font-black text-base text-white">Cannot View PDF</p>
+                <p className="text-xs text-cream/75 leading-relaxed">
+                  {isChunkError
+                    ? "This page was opened before a recent update. Refresh the page once or download the PDF directly below."
+                    : errorMsg}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {errorStatus === 401 ? (
+                  <Link
+                    href={`/login?redirectTo=/courses/${courseSlug}`}
+                    onClick={onClose}
+                    className="rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition"
+                  >
+                    Sign In to View PDF
+                  </Link>
+                ) : errorStatus === 403 ? (
+                  <Link
+                    href={`/enroll?course=${courseSlug}`}
+                    onClick={onClose}
+                    className="rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition"
+                  >
+                    Enroll / Renew Access
+                  </Link>
+                ) : (
+                  <>
+                    {isChunkError ? (
+                      <button
+                        type="button"
+                        onClick={() => window.location.reload()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition cursor-pointer"
+                      >
+                        <RotateCcw size={13} /> Refresh Page
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setRetryKey((k) => k + 1)}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition cursor-pointer"
+                      >
+                        <RotateCcw size={13} /> Retry
+                      </button>
+                    )}
+                    <a
+                      href={getPdfDownloadHref(courseSlug, pdfId)}
+                      download={getPdfDownloadFilename(pdfTitle, courseTitle)}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-5 py-2 text-xs font-black text-white transition"
+                    >
+                      <Download size={13} /> Download PDF
+                    </a>
+                  </>
+                )}
+                <button
+                  type="button"
                   onClick={onClose}
-                  className="rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition"
+                  className="rounded-full bg-white/10 hover:bg-white/20 px-5 py-2 text-xs font-bold text-cream transition cursor-pointer"
                 >
-                  Sign In to View PDF
-                </Link>
-              ) : errorStatus === 403 ? (
-                <Link
-                  href={`/enroll?course=${courseSlug}`}
-                  onClick={onClose}
-                  className="rounded-full bg-emerald-600 hover:bg-emerald-500 px-5 py-2 text-xs font-black text-white transition"
-                >
-                  Enroll / Renew Access
-                </Link>
-              ) : null}
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-full bg-white/10 hover:bg-white/20 px-5 py-2 text-xs font-bold text-cream transition cursor-pointer"
-              >
-                Close
-              </button>
+                  Close
+                </button>
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <div ref={pagesContainerRef} className="mx-auto max-w-4xl" />
       </div>
@@ -524,8 +563,8 @@ export function CoursePdfActions({
 
     // Always pull live saved keys on mount and whenever user switches back to this tab
     syncFromServer();
-    // Warm up pdfjs-dist chunk in background so View PDF opens instantly
-    import("pdfjs-dist").catch(() => {});
+    // Warm up static PDF.js ESM module in background so View PDF opens instantly
+    warmupPdfJs();
 
     const unsubBroadcast = subscribeSavedPdfChanges((detail) => {
       if (detail.courseSlug !== courseSlug) return;

@@ -28,6 +28,7 @@ import {
   subscribeSavedPdfChanges,
 } from "@/lib/saved-pdfs-sync";
 import { ProtectedPdfViewerModal } from "@/components/course/protected-pdf-viewer";
+import { warmupPdfJs } from "@/lib/pdfjs-loader";
 
 export function PdfLibraryClient({
   isLoggedIn,
@@ -74,7 +75,7 @@ export function PdfLibraryClient({
     };
 
     syncSavedKeysFromServer();
-    import("pdfjs-dist").catch(() => {});
+    warmupPdfJs();
 
     const unsubBroadcast = subscribeSavedPdfChanges((detail) => {
       const targetKey = makeSavedPdfKey(detail.courseSlug, detail.pdfId);
