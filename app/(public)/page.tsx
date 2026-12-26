@@ -81,11 +81,18 @@ export default async function HomePage() {
         )
       : null;
 
+    const activePaymentExpiresAt =
+      !isFree && !isEnrolled && !isPending && c.id
+        ? pendingData.activePaymentByCourseId[c.id] ?? null
+        : null;
+
     return {
       ...c,
       isEnrolled,
       isPending,
       pendingUtr: matchingPending?.utr_number || null,
+      hasActivePayment: Boolean(activePaymentExpiresAt),
+      activePaymentExpiresAt,
     };
   }
 

@@ -1,11 +1,14 @@
 import fs from "fs";
 import path from "path";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { normalizeWhatsappPhone } from "@/lib/whatsapp";
 
 export interface AdminNotificationSettings {
   notificationEmails: string;
   emailOnCourseRequest: boolean;
   emailOnReviewSubmit?: boolean;
+  notificationWhatsappNumbers?: string;
+  whatsappOnCoursePurchase?: boolean;
   updatedAt: string;
   updatedBy?: string | null;
 }
@@ -22,14 +25,27 @@ const DEFAULT_EMAILS = (
   .filter(Boolean)
   .join(", ");
 
+const DEFAULT_WHATSAPP_NUMBERS = (process.env.ADMIN_WHATSAPP_NUMBERS || "")
+  .split(/[,\n;]+/)
+  .map((n) => normalizeWhatsappPhone(n))
+  .filter((n): n is string => Boolean(n))
+  .join(", ");
+
 function parseSettingsPayload(val: any): AdminNotificationSettings | null {
-  if (!val || typeof val !== "object" || !val.notificationEmails) return null;
-  const cleaned = String(val.notificationEmails).trim();
-  if (!cleaned) return null;
+  if (!val || typeof val !== "object") return null;
+  const cleanedEmails =
+    typeof val.notificationEmails === "string" ? val.notificationEmails.trim() : "";
+  const cleanedWhatsapp =
+    typeof val.notificationWhatsappNumbers === "string"
+      ? val.notificationWhatsappNumbers.trim()
+      : DEFAULT_WHATSAPP_NUMBERS;
+  if (!cleanedEmails && val.notificationWhatsappNumbers === undefined) return null;
   return {
-    notificationEmails: cleaned,
+    notificationEmails: cleanedEmails || DEFAULT_EMAILS,
     emailOnCourseRequest: val.emailOnCourseRequest !== false,
     emailOnReviewSubmit: Boolean(val.emailOnReviewSubmit),
+    notificationWhatsappNumbers: cleanedWhatsapp,
+    whatsappOnCoursePurchase: val.whatsappOnCoursePurchase !== false,
     updatedAt: val.updatedAt || new Date().toISOString(),
     updatedBy: val.updatedBy || null,
   };
@@ -88,11 +104,13 @@ export async function getAdminNotificationSettings(): Promise<AdminNotificationS
     // Ignore file read error
   }
 
-  // 4. Fallback to default email
+  // 4. Fallback to default email / env WhatsApp numbers
   return {
     notificationEmails: DEFAULT_EMAILS,
     emailOnCourseRequest: true,
     emailOnReviewSubmit: false,
+    notificationWhatsappNumbers: DEFAULT_WHATSAPP_NUMBERS,
+    whatsappOnCoursePurchase: true,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -115,6 +133,20 @@ export async function getAdminNotificationEmails(): Promise<string[]> {
 }
 
 /**
+ * Returns normalized unique digits-only WhatsApp numbers (E.164 without `+`) for admin alerts.
+ */
+export async function getAdminNotificationWhatsappNumbers(): Promise<string[]> {
+  const settings = await getAdminNotificationSettings();
+  const raw = settings.notificationWhatsappNumbers ?? DEFAULT_WHATSAPP_NUMBERS;
+  const numbers = raw
+    .split(/[,\n;]+/)
+    .map((n) => normalizeWhatsappPhone(n))
+    .filter((n): n is string => Boolean(n));
+
+  return Array.from(new Set(numbers));
+}
+
+/**
  * Saves admin notification settings to both local JSON storage and Supabase database.
  */
 export async function saveAdminNotificationSettings(
@@ -127,7 +159,19 @@ export async function saveAdminNotificationSettings(
       ...current,
       ...params,
       notificationEmails: (params.notificationEmails ?? current.notificationEmails).trim(),
-      emailOnCourseRequest: params.emailOnCourseRequest !== undefined ? params.emailOnCourseRequest : current.emailOnCourseRequest,
+      emailOnCourseRequest:
+        params.emailOnCourseRequest !== undefined
+          ? params.emailOnCourseRequest
+          : current.emailOnCourseRequest,
+      notificationWhatsappNumbers: (
+        params.notificationWhatsappNumbers ??
+        current.notificationWhatsappNumbers ??
+        ""
+      ).trim(),
+      whatsappOnCoursePurchase:
+        params.whatsappOnCoursePurchase !== undefined
+          ? params.whatsappOnCoursePurchase
+          : current.whatsappOnCoursePurchase !== false,
       updatedAt: new Date().toISOString(),
       updatedBy: updatedByEmail || current.updatedBy,
     };

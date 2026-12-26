@@ -69,6 +69,8 @@ export type Course = {
   isPremium?: boolean;
   isPending?: boolean;
   pendingUtr?: string | null;
+  hasActivePayment?: boolean;
+  activePaymentExpiresAt?: string | null;
   createdAt?: string;
   // Upcoming courses & pre-booking
   availabilityStatus?: CourseAvailabilityStatus;

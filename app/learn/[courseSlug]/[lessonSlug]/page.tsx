@@ -123,7 +123,7 @@ export default async function LearnPage({
                   href={whatsappGroupLink}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] hover:bg-[#1fb858] text-white px-6 py-3.5 text-sm font-black shadow-lg transition"
+                  className="inline-flex w-full min-h-11 items-center justify-center gap-2 rounded-full bg-[#008069] hover:bg-[#016B57] text-white px-6 py-3 text-sm font-semibold tracking-[0.01em] shadow-md transition active:scale-[0.98]"
                 >
                   <MessageCircle size={18} /> Join Batch WhatsApp Group
                 </a>

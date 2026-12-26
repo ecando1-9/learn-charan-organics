@@ -4,7 +4,10 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Mail, Calendar } from "lucide-react";
 import { StudentEnrollmentsManager } from "@/components/admin/student-enrollments-manager";
-import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
+import {
+  allocateCourseAmounts,
+  resolveSnapshotPaidAmount,
+} from "@/lib/enrollment-amounts";
 import {
   getEffectiveEnrollmentExpiry,
   isEnrollmentExpired,
@@ -64,9 +67,10 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
 
   const { data: approvedRequests } = await admin
     .from("lms_enrollment_requests")
-    .select("course_ids, amount_inr, selected_all, status")
+    .select("course_ids, amount_inr, selected_all, status, requested_at")
     .eq("user_id", id)
-    .in("status", ["approved", "active"]);
+    .in("status", ["approved", "active"])
+    .order("requested_at", { ascending: false });
 
   const coursePriceMap = new Map(
     Array.from(courseMap.entries()).map(([courseId, course]) => [courseId, course.price_inr])
@@ -87,18 +91,23 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
     });
 
     requestCourseIds.forEach((courseId) => {
-      requestAmountMap.set(courseId, amountMap.get(courseId) ?? 0);
+      if (!requestAmountMap.has(courseId)) {
+        requestAmountMap.set(courseId, amountMap.get(courseId) ?? 0);
+      }
     });
   });
 
-  // 3. Format enrollments to guarantee title display
+  // 3. Format enrollments to guarantee title & exact paid price snapshot
   const formattedEnrollments = enrollmentItems.map((e: any) => ({
     id: e.id,
     enrolled_at: e.enrolled_at,
     expires_at: getEffectiveEnrollmentExpiry(e),
     is_expired: isEnrollmentExpired(e),
     course_id: e.course_id,
-    amount_paid_inr: requestAmountMap.get(e.course_id) ?? (Number(e.amount_paid_inr) || 0),
+    amount_paid_inr: resolveSnapshotPaidAmount(
+      e.amount_paid_inr,
+      requestAmountMap.get(e.course_id)
+    ),
     course: courseMap.get(e.course_id) ?? null,
   }));
 

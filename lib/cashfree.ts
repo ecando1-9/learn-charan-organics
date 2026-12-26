@@ -12,15 +12,36 @@ import {
   upsertEnrollmentsWithExpiry,
 } from "@/lib/enrollment-expiry";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
-import { getAdminNotificationEmails, getAdminNotificationSettings } from "@/lib/admin-settings";
+import {
+  getAdminNotificationEmails,
+  getAdminNotificationSettings,
+  getAdminNotificationWhatsappNumbers,
+} from "@/lib/admin-settings";
 import { sendEnrollmentApprovalEmail, sendAdminCourseAccessRequestEmail } from "@/lib/email";
-import { sendCourseEnrollmentWhatsapp } from "@/lib/whatsapp";
+import {
+  sendCourseEnrollmentWhatsapp,
+  sendAdminEnrollmentWhatsapp,
+} from "@/lib/whatsapp";
 import { createUserNotification } from "@/app/actions/notifications";
 import { getServerAppUrl } from "@/lib/site-url";
 
 export const CASHFREE_API_VERSION = "2025-01-01";
 export const ACADEMY_BRAND_LABEL = "Charan Organics Academy";
+export const CASHFREE_ORDER_EXPIRY_MINUTES = 20;
+export const CASHFREE_REUSE_MIN_REMAINING_MS = 3 * 60 * 1000;
 const CASHFREE_ORDER_ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+
+/**
+ * Generates an ISO-8601 UTC expiry timestamp (without milliseconds) for Cashfree PG.
+ * Cashfree requires expiry at least 15 minutes in the future; we default to 20 minutes.
+ */
+export function buildCashfreeOrderExpiryIso(
+  minutes = CASHFREE_ORDER_EXPIRY_MINUTES
+): string {
+  const safeMinutes = Math.max(15, Math.min(60 * 24, Math.round(minutes)));
+  const expiresAt = new Date(Date.now() + safeMinutes * 60 * 1000);
+  return expiresAt.toISOString().replace(/\.\d{3}Z$/, "Z");
+}
 
 export function isValidCashfreeOrderId(orderId?: string | null): boolean {
   if (!orderId) return false;
@@ -123,28 +144,70 @@ export async function createCashfreeOrder(payload: Record<string, any>) {
     throw new Error("Cashfree Payment Gateway credentials are not configured.");
   }
 
-  const res = await fetch(`${cfg.baseUrl}/orders`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-version": cfg.apiVersion,
-      "x-client-id": cfg.clientId,
-      "x-client-secret": cfg.clientSecret,
-    },
-    body: JSON.stringify(payload),
-    cache: "no-store",
-  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${cfg.baseUrl}/orders`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-version": cfg.apiVersion,
+        "x-client-id": cfg.clientId,
+        "x-client-secret": cfg.clientSecret,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+      cache: "no-store",
+    });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const msg =
-      data?.message ||
-      data?.error_description ||
-      `Cashfree order creation failed (HTTP ${res.status})`;
-    throw new Error(msg);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg =
+        data?.message ||
+        data?.error_description ||
+        `Cashfree order creation failed (HTTP ${res.status})`;
+      throw new Error(msg);
+    }
+
+    return { data, mode: cfg.mode };
+  } finally {
+    clearTimeout(timeout);
   }
+}
 
-  return { data, mode: cfg.mode };
+/**
+ * Best-effort cancels/terminates an unpaid ACTIVE Cashfree order so stale checkout
+ * sessions cannot be paid later after being superseded or expired.
+ */
+export async function terminateCashfreeOrder(orderId: string): Promise<boolean> {
+  if (!isValidCashfreeOrderId(orderId)) return false;
+  const cfg = getCashfreeConfig();
+  if (!cfg.configured) return false;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(
+      `${cfg.baseUrl}/orders/${encodeURIComponent(orderId.trim())}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-version": cfg.apiVersion,
+          "x-client-id": cfg.clientId,
+          "x-client-secret": cfg.clientSecret,
+        },
+        body: JSON.stringify({ order_status: "TERMINATED" }),
+        signal: controller.signal,
+        cache: "no-store",
+      }
+    );
+    return res.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
@@ -797,20 +860,54 @@ export async function fulfillCashfreeOrder(
       (async () => {
         try {
           const adminSettings = await getAdminNotificationSettings();
+          const adminTasks: Promise<any>[] = [];
+
           if (adminSettings.emailOnCourseRequest !== false) {
-            const adminEmails = await getAdminNotificationEmails();
-            if (adminEmails.length > 0 && studentEmail) {
-              await sendAdminCourseAccessRequestEmail({
-                adminEmails,
-                studentName: studentName || studentEmail.split("@")[0],
-                studentEmail,
-                courseTitles: `[AUTO-UNLOCKED • Cashfree PG] ${courseSummary}`,
-                amount: effectiveAmount,
-                utrNumber: `${displayRef} (Order: ${cleanOrderId})`,
-                paymentProofUrl: null,
-                requestId: reqRow?.id,
-              });
-            }
+            adminTasks.push(
+              (async () => {
+                const adminEmails = await getAdminNotificationEmails();
+                if (adminEmails.length > 0 && studentEmail) {
+                  await sendAdminCourseAccessRequestEmail({
+                    adminEmails,
+                    studentName: studentName || studentEmail.split("@")[0],
+                    studentEmail,
+                    courseTitles: `[AUTO-UNLOCKED • Cashfree PG] ${courseSummary}`,
+                    amount: effectiveAmount,
+                    utrNumber: `${displayRef} (Order: ${cleanOrderId})`,
+                    paymentProofUrl: null,
+                    requestId: reqRow?.id,
+                  });
+                }
+              })()
+            );
+          }
+
+          if (adminSettings.whatsappOnCoursePurchase !== false) {
+            adminTasks.push(
+              (async () => {
+                const adminPhones = await getAdminNotificationWhatsappNumbers();
+                if (adminPhones.length > 0) {
+                  const contactParts = [studentPhone, studentEmail].filter(Boolean);
+                  const planSummary =
+                    fulfilledCourses.length === 1
+                      ? fulfilledCourses[0].planName
+                      : `${fulfilledCourses.length} Courses`;
+                  await sendAdminEnrollmentWhatsapp({
+                    adminPhones,
+                    studentName: studentName || studentEmail?.split("@")[0] || "Student",
+                    studentContact: contactParts.join(" • ") || "Not provided",
+                    courseTitles: courseSummary,
+                    amountPaid: effectiveAmount,
+                    accessDuration: planSummary,
+                    orderRef: `${cleanOrderId} (${paymentMethodLabel})`,
+                  });
+                }
+              })()
+            );
+          }
+
+          if (adminTasks.length > 0) {
+            await Promise.allSettled(adminTasks);
           }
         } catch {
           // ignore admin notification errors

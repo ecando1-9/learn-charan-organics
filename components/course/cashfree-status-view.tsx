@@ -74,14 +74,14 @@ export function CashfreeSuccessCard({ result }: { result: VerifyResult }) {
           {coursesWithWhatsapp.map((course) => (
             <div
               key={course.id}
-              className="rounded-2xl bg-gradient-to-br from-[#25D366]/15 via-emerald-500/10 to-emerald-50 dark:from-[#25D366]/20 dark:via-emerald-950/40 dark:to-emerald-950/20 border-2 border-[#25D366]/50 p-5 text-left space-y-3 shadow-sm"
+              className="rounded-2xl bg-gradient-to-br from-[#008069]/12 via-emerald-500/8 to-emerald-50 dark:from-[#008069]/25 dark:via-emerald-950/40 dark:to-emerald-950/20 border-2 border-[#008069]/40 p-5 text-left space-y-3 shadow-sm"
             >
               <div className="flex items-start gap-3">
-                <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#25D366] text-white shadow-md">
+                <div className="grid size-11 shrink-0 place-items-center rounded-2xl bg-[#008069] text-white shadow-md">
                   <MessageCircle size={22} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-emerald-800 dark:text-emerald-300 bg-[#25D366]/20 px-2.5 py-0.5 rounded-full">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider text-[#008069] dark:text-emerald-300 bg-[#008069]/15 dark:bg-[#008069]/35 px-2.5 py-0.5 rounded-full">
                     <Sparkles size={10} /> {course.isUpcoming ? "Upcoming Batch WhatsApp Group" : "Course WhatsApp Group"}
                   </span>
                   <h2 className="mt-1 text-base sm:text-lg font-black text-forest dark:text-cream">
@@ -99,7 +99,7 @@ export function CashfreeSuccessCard({ result }: { result: VerifyResult }) {
                 href={course.whatsappGroupLink!}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white px-5 py-3.5 text-sm font-black shadow-md transition active:scale-[0.98]"
+                className="w-full inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#008069] hover:bg-[#016B57] text-white px-5 py-3 text-sm font-semibold tracking-[0.01em] shadow-sm transition active:scale-[0.98]"
               >
                 <MessageCircle size={18} />
                 <span>Join WhatsApp Group Now</span>

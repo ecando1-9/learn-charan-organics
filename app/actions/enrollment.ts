@@ -7,9 +7,16 @@ import { checkUserIsAdmin, ensureLmsProfile } from "@/lib/supabase/profile";
 import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
 import { sendEnrollmentApprovalEmail, sendAdminCourseAccessRequestEmail } from "@/lib/email";
-import { sendCourseEnrollmentWhatsapp } from "@/lib/whatsapp";
+import {
+  sendCourseEnrollmentWhatsapp,
+  sendAdminEnrollmentWhatsapp,
+} from "@/lib/whatsapp";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
-import { getAdminNotificationEmails, getAdminNotificationSettings } from "@/lib/admin-settings";
+import {
+  getAdminNotificationEmails,
+  getAdminNotificationSettings,
+  getAdminNotificationWhatsappNumbers,
+} from "@/lib/admin-settings";
 import { createUserNotification } from "@/app/actions/notifications";
 import {
   calculateExpiresAt,
@@ -421,6 +428,37 @@ export async function approveEnrollment(requestId: string) {
       );
     }
   }
+
+  // Send Admin WhatsApp alert if enabled in Admin Settings
+  notifyTasks.push(
+    (async () => {
+      try {
+        const adminSettings = await getAdminNotificationSettings();
+        if (adminSettings.whatsappOnCoursePurchase === false) return;
+        const adminPhones = await getAdminNotificationWhatsappNumbers();
+        if (adminPhones.length === 0) return;
+
+        const contactParts = [studentPhone, studentEmail].filter(Boolean);
+        const courseSummary = enrichedEmailCourses.map((c) => c.title).join(", ");
+        const planSummary =
+          enrichedEmailCourses.length === 1
+            ? enrichedEmailCourses[0].planName || "Standard Access"
+            : `${enrichedEmailCourses.length} Courses`;
+
+        await sendAdminEnrollmentWhatsapp({
+          adminPhones,
+          studentName: studentName || studentEmail?.split("@")[0] || "Student",
+          studentContact: contactParts.join(" • ") || "Not provided",
+          courseTitles: courseSummary || request.course_title || "Course Enrollment",
+          amountPaid: Number(request.amount_inr) || 0,
+          accessDuration: planSummary,
+          orderRef: request.utr_number || requestId,
+        });
+      } catch (adminWaErr: any) {
+        console.warn("[approveEnrollment] Admin WhatsApp warning:", adminWaErr?.message);
+      }
+    })()
+  );
 
   if (notifyTasks.length > 0) {
     await Promise.allSettled(notifyTasks);

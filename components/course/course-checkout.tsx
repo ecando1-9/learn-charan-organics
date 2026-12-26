@@ -436,11 +436,21 @@ export function CourseCheckout({
       }
 
       const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.success && data?.alreadyPaid && data?.orderId) {
+        setStatusMessage("Existing payment confirmed! Unlocking your course…");
+        await verifyOrderOnServer(data.orderId);
+        return;
+      }
+
       if (!res.ok || !data?.success || !data?.paymentSessionId) {
         throw new Error(data?.error || "Could not create payment session. Please try again.");
       }
 
-      setStatusMessage("Opening Cashfree secure payment gateway…");
+      setStatusMessage(
+        data.reused
+          ? "Resuming your active Cashfree payment session…"
+          : "Opening Cashfree secure payment gateway…"
+      );
       const sdkLoaded = await loadCashfreeSdk();
       if (!sdkLoaded || typeof window.Cashfree !== "function") {
         throw new Error(

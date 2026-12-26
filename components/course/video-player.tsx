@@ -402,7 +402,7 @@ export function VideoPlayer({
                 href={course.whatsappGroupLink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] hover:bg-[#1fb858] px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-black text-white shadow-md transition"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#008069] hover:bg-[#016B57] px-5 py-2.5 sm:py-2 text-xs sm:text-sm font-semibold tracking-[0.01em] text-white shadow-sm transition active:scale-[0.98]"
               >
                 <MessageCircle size={16} />
                 Join Batch WhatsApp Group

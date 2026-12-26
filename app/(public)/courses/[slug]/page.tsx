@@ -22,6 +22,7 @@ import { getUserSavedPdfEntries } from "@/lib/saved-pdfs";
 import { makeSavedPdfKey } from "@/lib/saved-pdfs-keys";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
+import { getActiveCashfreeExpiryIso } from "@/lib/enrollment-amounts";
 
 export const dynamic = "force-dynamic";
 
@@ -54,6 +55,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   let effectiveExpiry: string | null = null;
   let hasPendingRequest = false;
   let matchingRequest: any = null;
+  let activePaymentExpiresAt: string | null = null;
   let isAdmin = false;
 
   if (user && dbCourse) {
@@ -83,13 +85,30 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
     }
 
     if (!isEnrolled && !isFree) {
-      // Use admin client to reliably check ONLY legacy manual pending requests (never block abandoned Cashfree orders!)
+      // Use admin client to reliably check pending requests (never block abandoned Cashfree orders,
+      // but surface an active unexpired Cashfree order as "Continue Payment")
       const { data: reqs } = await admin
         .from("lms_enrollment_requests")
-        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, upi_id, payment_gateway")
+        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, upi_id, payment_gateway, gateway_payment_id, status")
         .eq("user_id", user.id)
         .eq("status", "pending")
         .order("requested_at", { ascending: false });
+
+      const activeCashfreeReq = (reqs || []).find((r: any) => {
+        const exp = getActiveCashfreeExpiryIso(r);
+        if (!exp) return false;
+        const ids = Array.isArray(r.course_ids) ? r.course_ids.filter(Boolean) : [];
+        if (ids.length > 0) {
+          return ids.includes(dbCourse.id) || Boolean(course.id && ids.includes(course.id));
+        }
+        return (
+          typeof r.course_title === "string" &&
+          r.course_title.toLowerCase().includes(course.title.toLowerCase())
+        );
+      });
+      if (activeCashfreeReq) {
+        activePaymentExpiresAt = getActiveCashfreeExpiryIso(activeCashfreeReq);
+      }
 
       const manualPendingReqs = (reqs || []).filter((r: any) => {
         const isCashfree =
@@ -138,9 +157,15 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-white/10 px-4 py-1.5 text-sm font-bold">{course.category}</span>
               {course.isUpcoming ? (
-                <span className="rounded-full bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-1.5 text-sm font-black text-white shadow-md flex items-center gap-1.5">
-                  <Sparkles size={14} /> Coming Soon &middot; Pre-Booking Open
-                </span>
+                isEnrolled ? (
+                  <span className="rounded-full bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white shadow-md flex items-center gap-1.5">
+                    <CheckCircle2 size={14} /> Enrolled &middot; Launching Soon
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-1.5 text-sm font-black text-white shadow-md flex items-center gap-1.5">
+                    <Sparkles size={14} /> Coming Soon &middot; Pre-Booking Open
+                  </span>
+                )
               ) : isFree ? (
                 <span className="rounded-full bg-leaf px-4 py-1.5 text-sm font-black text-white">
                   🎁 FREE Course
@@ -186,9 +211,15 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                 </div>
               </div>
               {course.isUpcoming ? (
-                <span className="absolute top-3 left-3 rounded-full bg-amber-500 px-3 py-1 text-xs font-black text-white shadow flex items-center gap-1">
-                  <Sparkles size={12} /> Pre-Booking Open
-                </span>
+                isEnrolled ? (
+                  <span className="absolute top-3 left-3 rounded-full bg-emerald-600 px-3 py-1 text-xs font-semibold text-white shadow flex items-center gap-1">
+                    <CheckCircle2 size={12} /> Enrolled
+                  </span>
+                ) : (
+                  <span className="absolute top-3 left-3 rounded-full bg-amber-500 px-3 py-1 text-xs font-black text-white shadow flex items-center gap-1">
+                    <Sparkles size={12} /> Pre-Booking Open
+                  </span>
+                )
               ) : isFree ? (
                 <span className="absolute top-3 left-3 rounded-full bg-leaf px-3 py-1 text-xs font-black text-white shadow">
                   FREE
@@ -227,6 +258,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                   launchDate={course.launchDate}
                   isExpired={isExpired}
                   expiredAt={expiredAt}
+                  activePaymentExpiresAt={activePaymentExpiresAt}
                 />
               )}
 
@@ -261,7 +293,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                       )}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#20ba59] py-2.5 px-3 text-xs font-black text-white shadow-md transition active:scale-95"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#008069] hover:bg-[#016B57] py-2.5 px-3 text-xs font-semibold tracking-[0.01em] text-white shadow-md transition active:scale-95"
                     >
                       <MessageCircle size={15} /> Unlock Immediate Access on WhatsApp
                     </a>
@@ -280,8 +312,8 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                 <div className="space-y-3">
                   {isUpcomingLocked ? (
                     <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/30 p-4 text-sm text-emerald-800 dark:text-emerald-200 space-y-1">
-                      <div className="flex items-center gap-2 font-black text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 size={16} /> Pre-Booking Confirmed &amp; Active
+                      <div className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 size={16} /> Enrolled &amp; Active
                       </div>
                       <p className="text-xs leading-relaxed opacity-90">
                         Your seat is reserved! Official launch date: <b>{formatISTDate(course.launchDate, true)}</b>. Video access will unlock automatically on launch date.
@@ -325,7 +357,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                       href={privateWhatsappGroupLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] hover:bg-[#1fb858] text-white px-5 py-3 text-sm font-black shadow-md transition active:scale-[0.98]"
+                      className="w-full inline-flex min-h-11 items-center justify-center gap-2 rounded-full bg-[#008069] hover:bg-[#016B57] text-white px-5 py-2.5 text-sm font-semibold tracking-[0.01em] shadow-sm transition active:scale-[0.98]"
                     >
                       <MessageCircle size={18} />
                       <span>Join WhatsApp Group</span>

@@ -46,11 +46,18 @@ export default async function CoursesPage() {
         )
       : null;
 
+    const activePaymentExpiresAt =
+      !isFree && !isEnrolled && !isPending && course.id
+        ? pendingData.activePaymentByCourseId[course.id] ?? null
+        : null;
+
     return {
       ...course,
       isEnrolled,
       isPending,
       pendingUtr: matchingPending?.utr_number || null,
+      hasActivePayment: Boolean(activePaymentExpiresAt),
+      activePaymentExpiresAt,
     };
   });
 

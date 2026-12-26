@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { RevenueChart } from "@/components/admin/admin-charts";
 import { formatCurrency } from "@/lib/utils";
+import { isUnpaidCashfreePendingRequest } from "@/lib/enrollment-amounts";
 import { IndianRupee, TrendingUp, CheckCircle2, Clock, BookOpen } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -11,9 +12,9 @@ export default async function AdminRevenuePage() {
   // Fetch all payment/enrollment requests for revenue analysis
   const { data: rawRequests } = await supabase
     .from("lms_enrollment_requests")
-    .select("id, status, amount_inr, course_title, requested_at");
+    .select("id, status, amount_inr, course_title, requested_at, upi_id, payment_gateway, gateway_payment_id");
 
-  const requests = rawRequests ?? [];
+  const requests = (rawRequests ?? []).filter((r: any) => !isUnpaidCashfreePendingRequest(r));
 
   const approvedRequests = requests.filter((r) => r.status === "approved");
   const pendingRequests = requests.filter((r) => r.status === "pending");

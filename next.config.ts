@@ -47,6 +47,39 @@ const nextConfig: NextConfig = {
     },
   },
 
+  // Handle accidental URL-encoded {{1}} prefix in approved Meta WhatsApp button URLs
+  // (e.g. https://learn.charanorganics.com/%7B%7B1%7D%7Dgo/whatsapp/<slug>) at CDN edge (0 serverless cost).
+  async redirects() {
+    const waPrefix = ":prefix(%7B%7B1%7D%7D|%7b%7b1%7d%7d|\\{\\{1\\}\\})";
+    return [
+      {
+        source: `/${waPrefix}go/whatsapp/:slug`,
+        destination: "/go/whatsapp/:slug",
+        permanent: false,
+      },
+      {
+        source: `/${waPrefix}courses/:slug`,
+        destination: "/courses/:slug",
+        permanent: false,
+      },
+      {
+        source: `/${waPrefix}courses`,
+        destination: "/courses",
+        permanent: false,
+      },
+      {
+        source: `/${waPrefix}learn/:slug/:lesson`,
+        destination: "/learn/:slug/:lesson",
+        permanent: false,
+      },
+      {
+        source: `/${waPrefix}dashboard/courses`,
+        destination: "/dashboard/courses",
+        permanent: false,
+      },
+    ];
+  },
+
   // Security headers applied to page & API routes (excluding static assets)
   async headers() {
     return [

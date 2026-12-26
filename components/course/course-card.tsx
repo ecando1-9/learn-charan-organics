@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Clock, PlayCircle, CheckCircle2, Calendar, Sparkles } from "lucide-react";
 import type { Course } from "@/lib/types";
@@ -13,6 +13,32 @@ export function CourseCard({ course }: { course: Course }) {
   const isEnrolled = Boolean(course.isEnrolled) && !isFree;
   const isPending = Boolean(course.isPending) && !isFree;
   const isUpcoming = course.isUpcoming || course.availabilityStatus === "upcoming";
+  const [paymentActive, setPaymentActive] = useState(() => {
+    if (!course.hasActivePayment || isEnrolled || isPending || isFree) return false;
+    if (!course.activePaymentExpiresAt) return true;
+    return new Date(course.activePaymentExpiresAt).getTime() > Date.now();
+  });
+
+  useEffect(() => {
+    if (!course.hasActivePayment || isEnrolled || isPending || isFree) {
+      setPaymentActive(false);
+      return;
+    }
+    if (!course.activePaymentExpiresAt) {
+      setPaymentActive(true);
+      return;
+    }
+    const remainingMs = new Date(course.activePaymentExpiresAt).getTime() - Date.now();
+    if (remainingMs <= 0) {
+      setPaymentActive(false);
+      return;
+    }
+    setPaymentActive(true);
+    const timer = setTimeout(() => setPaymentActive(false), remainingMs);
+    return () => clearTimeout(timer);
+  }, [course.hasActivePayment, course.activePaymentExpiresAt, isEnrolled, isPending, isFree]);
+
+  const hasActivePayment = paymentActive && !isEnrolled && !isPending && !isFree;
   const [imgSrc, setImgSrc] = useState(course.thumbnail || fallbackThumb);
   const [isNavigating, setIsNavigating] = useState(false);
 
@@ -79,6 +105,8 @@ export function CourseCard({ course }: { course: Course }) {
               ? "bg-emerald-700 text-white border border-emerald-400/40"
               : isPending
               ? "bg-amber-500 text-white border border-amber-400/50"
+              : hasActivePayment
+              ? "bg-sky-600 text-white border border-sky-400/50"
               : isUpcoming
               ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white border border-amber-300/40 shadow-md"
               : isFree
@@ -87,10 +115,14 @@ export function CourseCard({ course }: { course: Course }) {
           }`}
         >
           {isEnrolled ? (
-            isUpcoming ? "Pre-Booked ✅" : "Enrolled ✅"
+            "Enrolled ✅"
           ) : isPending ? (
             <>
               <Clock size={11} /> Request Pending
+            </>
+          ) : hasActivePayment ? (
+            <>
+              <Clock size={11} /> Payment Active
             </>
           ) : isUpcoming ? (
             <>
@@ -153,7 +185,7 @@ export function CourseCard({ course }: { course: Course }) {
           <div className="text-xs sm:text-base font-black text-forest dark:text-cream">
             {isEnrolled ? (
               <span className="text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
-                <CheckCircle2 size={13} className="shrink-0" /> {isUpcoming ? "Pre-Booked" : "Purchased"}
+                <CheckCircle2 size={13} className="shrink-0" /> {isUpcoming ? "Enrolled" : "Purchased"}
               </span>
             ) : isPending ? (
               <span className="text-amber-600 dark:text-amber-400 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
@@ -177,7 +209,9 @@ export function CourseCard({ course }: { course: Course }) {
               isEnrolled
                 ? "bg-forest text-white group-hover:bg-leaf dark:bg-emerald-600 dark:group-hover:bg-emerald-500 shadow-xs"
                 : isPending
-                ? "bg-[#25D366] text-white hover:bg-[#20ba59] shadow-xs font-bold"
+                ? "bg-[#008069] text-white hover:bg-[#016B57] shadow-xs font-bold"
+                : hasActivePayment
+                ? "bg-sky-600 text-white group-hover:bg-sky-700 shadow-xs font-bold"
                 : isUpcoming
                 ? "bg-amber-500 text-white group-hover:bg-amber-600 shadow-xs font-bold"
                 : isFree
@@ -187,10 +221,12 @@ export function CourseCard({ course }: { course: Course }) {
           >
             {isEnrolled
               ? isUpcoming
-                ? "Pre-Booked ✅"
+                ? "Enrolled ✅"
                 : "Start Learning →"
               : isPending
               ? "Pending • WhatsApp →"
+              : hasActivePayment
+              ? "Continue Payment →"
               : isUpcoming
               ? "Pre-Book Now →"
               : isFree

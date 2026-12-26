@@ -5,6 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { claimPreEnrollments } from "@/lib/pre-enrollments";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
+import { isUnpaidCashfreePendingRequest } from "@/lib/enrollment-amounts";
 
 export default async function MyCoursesPage() {
   const supabase = await createClient();
@@ -17,11 +18,11 @@ export default async function MyCoursesPage() {
       const admin = createAdminClient();
       const { data: reqs } = await admin
         .from("lms_enrollment_requests")
-        .select("id, status, course_title, amount_inr, requested_at, utr_number")
+        .select("id, status, course_title, amount_inr, requested_at, utr_number, upi_id, payment_gateway, gateway_payment_id")
         .eq("user_id", user.id)
         .eq("status", "pending")
         .order("requested_at", { ascending: false });
-      pendingRequests = reqs || [];
+      pendingRequests = (reqs || []).filter((r: any) => !isUnpaidCashfreePendingRequest(r));
     } catch {
       // ignore
     }

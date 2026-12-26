@@ -2,6 +2,8 @@
   "notificationEmails": "ecanconnect@gmail.com",
   "emailOnCourseRequest": true,
   "emailOnReviewSubmit": false,
-  "updatedAt": "2026-12-06T16:38:00.000Z",
-  "updatedBy": "Admin"
+  "notificationWhatsappNumbers": "918897337784",
+  "whatsappOnCoursePurchase": true,
+  "updatedAt": "2026-12-26T14:02:16.908Z",
+  "updatedBy": "yuvakiranreddy7@gmail.com"
 }

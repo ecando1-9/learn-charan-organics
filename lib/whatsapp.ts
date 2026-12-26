@@ -24,6 +24,8 @@ import { PAYMENT_CONFIG } from "@/lib/payment-config";
 
 export const DEFAULT_WA_TEMPLATE_NAME = "course_access_with_group_te";
 export const DEFAULT_WA_TEMPLATE_LANG = "te";
+export const DEFAULT_WA_ADMIN_TEMPLATE_NAME = "charan_admin_course_enrolled_te";
+export const DEFAULT_WA_ADMIN_TEMPLATE_LANG = "te";
 
 export function getWhatsappCloudConfig() {
   const enabledFlag = (process.env.WHATSAPP_ENABLED ?? "true").trim().toLowerCase();
@@ -58,6 +60,16 @@ export function getWhatsappCloudConfig() {
     DEFAULT_WA_TEMPLATE_LANG
   ).trim();
 
+  const adminTemplateName = (
+    process.env.WHATSAPP_ADMIN_TEMPLATE_NAME ||
+    DEFAULT_WA_ADMIN_TEMPLATE_NAME
+  ).trim();
+
+  const adminLanguageCode = (
+    process.env.WHATSAPP_ADMIN_TEMPLATE_LANG ||
+    DEFAULT_WA_ADMIN_TEMPLATE_LANG
+  ).trim();
+
   const defaultGroupLink = (
     process.env.WHATSAPP_DEFAULT_GROUP_LINK || ""
   ).trim();
@@ -78,6 +90,8 @@ export function getWhatsappCloudConfig() {
     apiVersion,
     templateName,
     languageCode,
+    adminTemplateName,
+    adminLanguageCode,
     defaultGroupLink,
     siteBaseUrl,
   };
@@ -247,4 +261,162 @@ export async function sendCourseEnrollmentWhatsapp(
   } finally {
     clearTimeout(timeout);
   }
+}
+
+export type SendAdminEnrollmentWhatsappParams = {
+  adminPhones: string[];
+  studentName?: string | null;
+  studentContact?: string | null;
+  courseTitles: string;
+  amountPaid?: number | null;
+  accessDuration?: string | null;
+  orderRef?: string | null;
+};
+
+/**
+ * Sends an instant WhatsApp purchase/enrollment alert to all configured admin numbers
+ * using the dedicated Meta Utility template (`WHATSAPP_ADMIN_TEMPLATE_NAME`).
+ */
+export async function sendAdminEnrollmentWhatsapp(
+  params: SendAdminEnrollmentWhatsappParams
+): Promise<{
+  success: boolean;
+  skipped?: boolean;
+  reason?: string;
+  sentCount: number;
+  total: number;
+}> {
+  const cfg = getWhatsappCloudConfig();
+  if (!cfg.configured) {
+    return {
+      success: false,
+      skipped: true,
+      sentCount: 0,
+      total: params.adminPhones.length,
+      reason: !cfg.enabled
+        ? "WHATSAPP_ENABLED is set to false."
+        : "WHATSAPP_TOKEN or WHATSAPP_PHONE_NUMBER_ID not configured.",
+    };
+  }
+
+  const targets = Array.from(
+    new Set(
+      (params.adminPhones || [])
+        .map((p) => normalizeWhatsappPhone(p))
+        .filter((p): p is string => Boolean(p))
+    )
+  );
+
+  if (targets.length === 0) {
+    return {
+      success: false,
+      skipped: true,
+      sentCount: 0,
+      total: 0,
+      reason: "No valid admin WhatsApp numbers configured.",
+    };
+  }
+
+  const safeStudent = (params.studentName || "Student")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 60);
+  const safeContact = (params.studentContact || "Not provided")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+  const safeCourses = (params.courseTitles || "Course Enrollment")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+  const safeAmount = formatAmountForWhatsapp(params.amountPaid);
+  const safeDuration = (params.accessDuration || "Standard Access")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 50);
+  const safeAmountAndPlan = `${safeAmount} • ${safeDuration}`;
+  const safeOrderRef = (params.orderRef || "Verified Payment")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+
+  const components = [
+    {
+      type: "body",
+      parameters: [
+        { type: "text", text: safeStudent },       // {{1}} Student Name
+        { type: "text", text: safeContact },       // {{2}} Phone / Email
+        { type: "text", text: safeCourses },       // {{3}} Course(s)
+        { type: "text", text: safeAmountAndPlan }, // {{4}} Amount & Plan
+        { type: "text", text: safeOrderRef },      // {{5}} Order / Payment Ref
+      ],
+    },
+  ];
+
+  const results = await Promise.allSettled(
+    targets.map(async (phone) => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch(
+          `https://graph.facebook.com/${cfg.apiVersion}/${cfg.phoneNumberId}/messages`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${cfg.token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              messaging_product: "whatsapp",
+              to: phone,
+              type: "template",
+              template: {
+                name: cfg.adminTemplateName,
+                language: { code: cfg.adminLanguageCode },
+                components,
+              },
+            }),
+            signal: controller.signal,
+            cache: "no-store",
+          }
+        );
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(
+            data?.error?.message || `WhatsApp Cloud API failed (HTTP ${res.status})`
+          );
+        }
+        return data?.messages?.[0]?.id || "sent";
+      } finally {
+        clearTimeout(timeout);
+      }
+    })
+  );
+
+  const sentCount = results.filter((r) => r.status === "fulfilled").length;
+  const firstErr = results.find((r) => r.status === "rejected") as
+    | PromiseRejectedResult
+    | undefined;
+
+  if (sentCount === 0 && firstErr) {
+    const errMsg = firstErr.reason?.message || String(firstErr.reason);
+    console.warn("[WhatsApp Admin Alert] Send warning:", errMsg);
+    return {
+      success: false,
+      sentCount: 0,
+      total: targets.length,
+      reason: errMsg,
+    };
+  }
+
+  return {
+    success: sentCount > 0,
+    sentCount,
+    total: targets.length,
+    reason:
+      sentCount < targets.length && firstErr
+        ? firstErr.reason?.message || "Partial delivery failure"
+        : undefined,
+  };
 }

@@ -37,6 +37,7 @@ interface Props {
   launchDate?: string | null;
   isExpired?: boolean;
   expiredAt?: string | null;
+  activePaymentExpiresAt?: string | null;
 }
 
 export function CourseEnrollWidget({
@@ -48,6 +49,7 @@ export function CourseEnrollWidget({
   launchDate,
   isExpired = false,
   expiredAt = null,
+  activePaymentExpiresAt = null,
 }: Props) {
   const router = useRouter();
 
@@ -70,6 +72,28 @@ export function CourseEnrollWidget({
 
   const [navigating, setNavigating] = useState(false);
   const [clientAuthenticated, setClientAuthenticated] = useState(isAuthenticated);
+  const [hasActivePayment, setHasActivePayment] = useState(() => {
+    if (!activePaymentExpiresAt) return false;
+    return new Date(activePaymentExpiresAt).getTime() > Date.now();
+  });
+
+  // Automatically flip "Continue Payment" back to "Enroll" the instant the session expires
+  useEffect(() => {
+    if (!activePaymentExpiresAt) {
+      setHasActivePayment(false);
+      return;
+    }
+    const remainingMs = new Date(activePaymentExpiresAt).getTime() - Date.now();
+    if (remainingMs <= 0) {
+      setHasActivePayment(false);
+      return;
+    }
+    setHasActivePayment(true);
+    const timer = setTimeout(() => {
+      setHasActivePayment(false);
+    }, remainingMs);
+    return () => clearTimeout(timer);
+  }, [activePaymentExpiresAt]);
 
   // Keep client auth state strictly synced with the real Supabase session
   // (prevents showing "Sign In" when the user is already logged in!)
@@ -256,7 +280,7 @@ export function CourseEnrollWidget({
             )}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#25D366] hover:bg-[#20ba59] py-2.5 px-3 text-xs font-black text-white shadow-md transition active:scale-95"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#008069] hover:bg-[#016B57] py-2.5 px-3 text-xs font-semibold tracking-[0.01em] text-white shadow-sm transition active:scale-95"
           >
             <MessageCircle size={15} /> Unlock Immediate Access on WhatsApp
           </a>
@@ -416,6 +440,12 @@ export function CourseEnrollWidget({
 
       {/* Primary Proceed CTA Button */}
       <div className="pt-1 space-y-2">
+        {clientAuthenticated && hasActivePayment && (
+          <div className="rounded-xl bg-sky-500/10 border border-sky-500/30 px-3 py-2 text-[11px] font-semibold text-sky-800 dark:text-sky-300 flex items-center gap-1.5">
+            <Clock size={13} className="shrink-0 text-sky-600 dark:text-sky-400" />
+            <span>Active payment session found — click below to continue payment.</span>
+          </div>
+        )}
         {clientAuthenticated ? (
           <Link
             href={targetEnrollUrl}
@@ -423,7 +453,9 @@ export function CourseEnrollWidget({
             className={`w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
               navigating ? "opacity-80 pointer-events-none" : ""
             } ${
-              isUpcoming
+              hasActivePayment
+                ? "bg-sky-600 hover:bg-sky-700 shadow-sky-600/25"
+                : isUpcoming
                 ? "bg-amber-500 hover:bg-amber-600 shadow-amber-600/25"
                 : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-700/25"
             }`}
@@ -431,12 +463,16 @@ export function CourseEnrollWidget({
             <span className="flex items-center gap-2">
               {navigating ? (
                 <Loader2 size={16} className="animate-spin" />
+              ) : hasActivePayment ? (
+                <Clock size={16} />
               ) : (
                 <Lock size={16} />
               )}
               <span>
                 {navigating
                   ? "Opening Payment Page…"
+                  : hasActivePayment
+                  ? "Continue Payment"
                   : isUpcoming
                   ? "Pre-Book & Pay Now"
                   : isExpired

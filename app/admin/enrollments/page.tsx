@@ -1,6 +1,10 @@
 import { AdminConfigNotice } from "@/components/admin/admin-config-notice";
 import { createAdminClient, getAdminClientConfigError } from "@/lib/supabase/admin";
-import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
+import {
+  allocateCourseAmounts,
+  isUnpaidCashfreePendingRequest,
+  resolveSnapshotPaidAmount,
+} from "@/lib/enrollment-amounts";
 import { syncAuthUsersToLmsProfiles } from "@/lib/supabase/profile";
 import {
   calculateExpiresAt,
@@ -95,8 +99,10 @@ export default async function AdminEnrollmentsPage() {
     });
   }
 
-  // 5. Build clean request objects
-  const requests: EnrollmentRequestItem[] = requestItems.map((r: any) => {
+  // 5. Build clean request objects (exclude abandoned unpaid Cashfree orders from manual verification queue)
+  const requests: EnrollmentRequestItem[] = requestItems
+    .filter((r: any) => !isUnpaidCashfreePendingRequest(r))
+    .map((r: any) => {
     const rCourseIds = (r.course_ids ?? []) as string[];
     const amountMap = allocateCourseAmounts({
       courseIds: rCourseIds,
@@ -151,7 +157,10 @@ export default async function AdminEnrollmentsPage() {
 
       const userAmountMap = approvedAmountByUserCourse.get(r.user_id) ?? new Map<string, number>();
       rCourseIds.forEach((courseId) => {
-        userAmountMap.set(courseId, amountMap.get(courseId) ?? 0);
+        // requestItems is sorted newest-first, so never let older orders overwrite a newer snapshot
+        if (!userAmountMap.has(courseId)) {
+          userAmountMap.set(courseId, amountMap.get(courseId) ?? 0);
+        }
       });
       approvedAmountByUserCourse.set(r.user_id, userAmountMap);
     });
@@ -193,7 +202,10 @@ export default async function AdminEnrollmentsPage() {
     const requestAmountMap = approvedAmountByUserCourse.get(userId);
     const courseDetails = rows.map((a: any) => ({
       name: courseMap.get(a.course_id)?.title ?? "Enrolled Course",
-      amount_inr: requestAmountMap?.get(a.course_id) ?? (Number(a.amount_paid_inr) || 0),
+      amount_inr: resolveSnapshotPaidAmount(
+        a.amount_paid_inr,
+        requestAmountMap?.get(a.course_id)
+      ),
     }));
     const lastEnrolled = rows
       .map((a: any) => a.enrolled_at)

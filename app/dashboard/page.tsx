@@ -20,6 +20,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { claimPreEnrollments } from "@/lib/pre-enrollments";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
+import { isUnpaidCashfreePendingRequest } from "@/lib/enrollment-amounts";
 import { formatCurrency, formatISTDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -40,13 +41,15 @@ export default async function DashboardPage() {
       const admin = createAdminClient();
       const { data: reqs } = await admin
         .from("lms_enrollment_requests")
-        .select("id, status, course_title, amount_inr, requested_at, reviewed_at, utr_number, admin_note")
+        .select("id, status, course_title, amount_inr, requested_at, reviewed_at, utr_number, admin_note, upi_id, payment_gateway, gateway_payment_id")
         .eq("user_id", user.id)
         .order("requested_at", { ascending: false })
-        .limit(10);
+        .limit(15);
 
       const allReqs = reqs || [];
-      pendingRequests = allReqs.filter((r: any) => r.status === "pending");
+      pendingRequests = allReqs.filter(
+        (r: any) => r.status === "pending" && !isUnpaidCashfreePendingRequest(r)
+      );
       rejectedRequests = allReqs.filter((r: any) => r.status === "rejected");
       recentApprovedRequests = allReqs.filter(
         (r: any) =>
@@ -233,7 +236,12 @@ export default async function DashboardPage() {
               </p>
               <p className="text-xs text-ink/75 dark:text-cream/75 mt-0.5 break-words">
                 Access approved for{" "}
-                <strong>{recentApprovedRequests.map((r) => r.course_title).join(", ")}</strong>. Lessons and formulation guides are unlocked.
+                <strong>
+                  {recentApprovedRequests
+                    .map((r) => `${r.course_title} (Paid ${formatCurrency(Number(r.amount_inr) || 0)})`)
+                    .join(", ")}
+                </strong>
+                . Lessons and formulation guides are unlocked.
               </p>
             </div>
           </div>
@@ -575,7 +583,7 @@ export default async function DashboardPage() {
                         href={activeWhatsappLinks.get(course.courseId)!}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white text-xs font-black px-3.5 py-2 min-h-9 h-9 shadow-xs transition"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#008069] hover:bg-[#016B57] text-white text-xs font-semibold tracking-[0.01em] px-3.5 py-2 min-h-9 h-9 shadow-xs transition"
                       >
                         <MessageCircle size={14} /> WhatsApp
                       </a>

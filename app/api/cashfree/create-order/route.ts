@@ -4,16 +4,26 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { ensureLmsProfile } from "@/lib/supabase/profile";
 import { parseDurationVariants, getSelectedVariant } from "@/lib/course-variants";
 import { parseDurationDaysFromText } from "@/lib/duration-utils";
-import { insertEnrollmentRequestWithDurations } from "@/lib/enrollment-expiry";
+import {
+  getRequestCourseDurationsFallback,
+  insertEnrollmentRequestWithDurations,
+} from "@/lib/enrollment-expiry";
 import { rateLimit, getIP } from "@/lib/rate-limit";
 import {
   ACADEMY_BRAND_LABEL,
+  CASHFREE_ORDER_EXPIRY_MINUTES,
+  CASHFREE_REUSE_MIN_REMAINING_MS,
   buildAcademyOrderNote,
+  buildCashfreeOrderExpiryIso,
   createCashfreeOrder,
+  fetchCashfreeOrder,
+  fulfillCashfreeOrder,
   generateCashfreeOrderId,
   getCashfreeConfig,
   getCashfreePublicBaseUrl,
+  isValidCashfreeOrderId,
   sanitizeOrderTagValue,
+  terminateCashfreeOrder,
 } from "@/lib/cashfree";
 
 export const dynamic = "force-dynamic";
@@ -218,6 +228,191 @@ export async function POST(request: NextRequest) {
 
     const courseTitleFormatted = courseLabels.join(", ");
     const orderNote = buildAcademyOrderNote(courseLabels);
+    const expectedCustomerId = user.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48);
+    const sortedCourseIdsKey = [...resolvedCourseIds].sort().join(",");
+    const expectedPlanSignature = [...resolvedCourseIds]
+      .sort()
+      .map((cid) => {
+        const d = courseDurations[cid];
+        return `${cid}:${d?.planId || ""}:${d?.durationDays ?? "life"}`;
+      })
+      .join("|");
+
+    // ── Smart Per-User Order Reuse & Auto-Expiry Cleanup ──
+    // Strictly scoped to THIS authenticated user (user.id) so multiple users can never collide.
+    // Reuses an ACTIVE Cashfree session ONLY if:
+    //  1) Same user.id (checked in DB AND Cashfree customer_details.customer_id)
+    //  2) Same exact courses, selected plan(s), and server-computed amount
+    //  3) Live Cashfree status is ACTIVE with >= 3 minutes remaining before expiry
+    // If an old order was actually PAID, fulfill immediately to prevent double-charging.
+    // Expired/superseded pending orders are marked `cancelled` (and terminated if still ACTIVE).
+    try {
+      const { data: userPendingRows } = await admin
+        .from("lms_enrollment_requests")
+        .select("*")
+        .eq("user_id", user.id)
+        .eq("status", "pending")
+        .order("requested_at", { ascending: false })
+        .limit(10);
+
+      const pendingCashfreeRows = (userPendingRows || []).filter((r: any) => {
+        return (
+          r.payment_gateway === "cashfree" ||
+          (typeof r.upi_id === "string" && r.upi_id.toLowerCase().includes("cashfree"))
+        );
+      });
+
+      const markCancelled = async (row: any, reason: string) => {
+        try {
+          const prevNote = typeof row.admin_note === "string" ? row.admin_note : "";
+          const nextNote = prevNote.includes(reason)
+            ? prevNote
+            : `${prevNote}${prevNote ? " | " : ""}${reason}`;
+          await admin
+            .from("lms_enrollment_requests")
+            .update({
+              status: "cancelled",
+              admin_note: nextNote.slice(0, 450),
+              reviewed_at: new Date().toISOString(),
+            })
+            .eq("id", row.id)
+            .eq("user_id", user.id)
+            .eq("status", "pending");
+        } catch {
+          // best-effort cleanup
+        }
+      };
+
+      const maxAgeMs = CASHFREE_ORDER_EXPIRY_MINUTES * 60 * 1000;
+      let checkedLiveCount = 0;
+
+      for (const row of pendingCashfreeRows) {
+        const candidateOrderId = String(row.gateway_order_id || row.utr_number || "").trim();
+        if (!isValidCashfreeOrderId(candidateOrderId)) {
+          await markCancelled(row, "Auto-cancelled (invalid order reference)");
+          continue;
+        }
+
+        const rowCourseIds = Array.isArray(row.course_ids)
+          ? (row.course_ids as string[]).filter(Boolean)
+          : row.course_id
+          ? [row.course_id]
+          : [];
+        const rowSortedCourseIdsKey = [...rowCourseIds].sort().join(",");
+        const rowDurations =
+          row.course_durations || getRequestCourseDurationsFallback(row.id) || {};
+        const rowPlanSignature = [...rowCourseIds]
+          .sort()
+          .map((cid) => {
+            const d = rowDurations[cid];
+            return `${cid}:${d?.planId || ""}:${d?.durationDays ?? "life"}`;
+          })
+          .join("|");
+
+        const sameCourses = rowSortedCourseIdsKey === sortedCourseIdsKey;
+        const sameAmount = Math.round(Number(row.amount_inr) || 0) === totalAmount;
+        const samePlan =
+          rowPlanSignature === expectedPlanSignature ||
+          (row.course_title === courseTitleFormatted && sameAmount);
+        const isExactMatch = sameCourses && sameAmount && samePlan;
+
+        const rowAgeMs = row.requested_at
+          ? Date.now() - new Date(row.requested_at).getTime()
+          : Infinity;
+
+        // Avoid spamming Cashfree API if user accumulated many stale rows
+        if (checkedLiveCount >= 3) {
+          if (rowAgeMs > maxAgeMs) {
+            await markCancelled(row, "Auto-cancelled (expired)");
+          }
+          continue;
+        }
+
+        checkedLiveCount += 1;
+        let cfOrder: any = null;
+        try {
+          cfOrder = await fetchCashfreeOrder(candidateOrderId);
+        } catch {
+          if (rowAgeMs > maxAgeMs) {
+            await markCancelled(row, "Auto-cancelled (expired / unreachable)");
+          }
+          continue;
+        }
+
+        // Strict fail-closed ownership verification against Cashfree customer_id
+        const cfCustomerId = String(cfOrder?.customer_details?.customer_id || "").trim();
+        if (!cfCustomerId || cfCustomerId !== expectedCustomerId) {
+          continue;
+        }
+
+        const cfStatus = String(cfOrder?.order_status || "").toUpperCase();
+
+        // If user ALREADY paid this order, fulfill right away (prevents double payment!)
+        if (cfStatus === "PAID") {
+          const fulfillRes = await fulfillCashfreeOrder(candidateOrderId, {
+            userId: user.id,
+          });
+          if (fulfillRes.paid && fulfillRes.success) {
+            return NextResponse.json({
+              success: true,
+              alreadyPaid: true,
+              orderId: candidateOrderId,
+              amount: fulfillRes.amount,
+              currency: "INR",
+              mode: cfg.mode,
+            });
+          }
+          continue;
+        }
+
+        // Check expiry timestamp from Cashfree (or fallback to row requested_at + 20m)
+        const cfExpiryMs = cfOrder?.order_expiry_time
+          ? new Date(cfOrder.order_expiry_time).getTime()
+          : row.requested_at
+          ? new Date(row.requested_at).getTime() + maxAgeMs
+          : 0;
+        const remainingMs = cfExpiryMs - Date.now();
+        const cfAmountMatches =
+          Math.round(Number(cfOrder?.order_amount || 0)) === totalAmount;
+
+        // Reuse ACTIVE matching order if at least 3 minutes remain
+        if (
+          isExactMatch &&
+          cfStatus === "ACTIVE" &&
+          cfAmountMatches &&
+          remainingMs >= CASHFREE_REUSE_MIN_REMAINING_MS &&
+          cfOrder?.payment_session_id
+        ) {
+          return NextResponse.json({
+            success: true,
+            reused: true,
+            orderId: candidateOrderId,
+            paymentSessionId: cfOrder.payment_session_id,
+            cfOrderId: cfOrder.cf_order_id || null,
+            amount: totalAmount,
+            currency: "INR",
+            mode: cfg.mode,
+            expiresAt: cfOrder.order_expiry_time || new Date(cfExpiryMs).toISOString(),
+            orderNote: cfOrder.order_note || orderNote,
+          });
+        }
+
+        // Otherwise, this old order is expired, too close to expiry, terminated, or superseded
+        if (cfStatus === "ACTIVE") {
+          await terminateCashfreeOrder(candidateOrderId);
+        }
+        await markCancelled(
+          row,
+          cfStatus === "EXPIRED" || remainingMs < CASHFREE_REUSE_MIN_REMAINING_MS
+            ? "Auto-cancelled (expired)"
+            : "Auto-cancelled (superseded by new checkout)"
+        );
+      }
+    } catch (reuseErr: any) {
+      console.warn("[cashfree/create-order] Reuse/cleanup notice:", reuseErr?.message);
+    }
+
+    const orderExpiryTime = buildCashfreeOrderExpiryIso(CASHFREE_ORDER_EXPIRY_MINUTES);
 
     // Rich Cashfree metadata so every transaction clearly shows
     // "Charan Organics Academy" and the exact course name(s) in Cashfree dashboard & settlements
@@ -235,10 +430,11 @@ export async function POST(request: NextRequest) {
       order_id: orderId,
       order_amount: Number(totalAmount.toFixed(2)),
       order_currency: "INR",
+      order_expiry_time: orderExpiryTime,
       order_note: orderNote,
       order_tags: orderTags,
       customer_details: {
-        customer_id: user.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 48),
+        customer_id: expectedCustomerId,
         customer_name: rawName,
         customer_email: customerEmail,
         customer_phone: cleanPhone,
@@ -303,12 +499,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      reused: false,
       orderId,
       paymentSessionId: cfData.payment_session_id,
       cfOrderId: cfData.cf_order_id || null,
       amount: totalAmount,
       currency: "INR",
       mode,
+      expiresAt: cfData.order_expiry_time || orderExpiryTime,
       orderNote,
     });
   } catch (error: any) {

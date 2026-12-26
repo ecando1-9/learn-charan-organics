@@ -177,10 +177,16 @@ export async function getUserEnrolledCourseIds(): Promise<string[]> {
   }
 }
 
+import {
+  getActiveCashfreeExpiryIso,
+  isUnpaidCashfreePendingRequest,
+} from "@/lib/enrollment-amounts";
+
 export async function getUserPendingCourseData(): Promise<{
   pendingCourseIds: string[];
   pendingRequests: any[];
   allCoursesPending: boolean;
+  activePaymentByCourseId: Record<string, string>;
 }> {
   try {
     const supabase = await createClient();
@@ -189,34 +195,63 @@ export async function getUserPendingCourseData(): Promise<{
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return { pendingCourseIds: [], pendingRequests: [], allCoursesPending: false };
+      return {
+        pendingCourseIds: [],
+        pendingRequests: [],
+        allCoursesPending: false,
+        activePaymentByCourseId: {},
+      };
     }
 
     const admin = createAdminClient();
     const [{ data: reqs }, { data: activeEnrollments }] = await Promise.all([
       admin
         .from("lms_enrollment_requests")
-        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, status")
+        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, status, upi_id, payment_gateway, gateway_payment_id")
         .eq("user_id", user.id)
         .eq("status", "pending")
         .order("requested_at", { ascending: false }),
       admin
         .from("lms_enrollments")
-        .select("course_id")
+        .select("*")
         .eq("user_id", user.id)
         .eq("status", "active"),
     ]);
 
-    const activeSet = new Set((activeEnrollments ?? []).map((e: any) => e.course_id));
+    const activeSet = new Set(
+      (activeEnrollments ?? [])
+        .filter((e: any) => !isEnrollmentExpired(e))
+        .map((e: any) => e.course_id)
+    );
+    const activePaymentByCourseId: Record<string, string> = {};
 
-    if (!reqs || reqs.length === 0) {
-      return { pendingCourseIds: [], pendingRequests: [], allCoursesPending: false };
+    (reqs ?? []).forEach((r: any) => {
+      const expiresIso = getActiveCashfreeExpiryIso(r);
+      if (!expiresIso) return;
+      if (Array.isArray(r.course_ids)) {
+        r.course_ids.forEach((id: string) => {
+          if (id && !activeSet.has(id) && !activePaymentByCourseId[id]) {
+            activePaymentByCourseId[id] = expiresIso;
+          }
+        });
+      }
+    });
+
+    const filteredReqs = (reqs ?? []).filter((r: any) => !isUnpaidCashfreePendingRequest(r));
+
+    if (filteredReqs.length === 0) {
+      return {
+        pendingCourseIds: [],
+        pendingRequests: [],
+        allCoursesPending: false,
+        activePaymentByCourseId,
+      };
     }
 
     const pendingIds = new Set<string>();
     let allPending = false;
 
-    reqs.forEach((r: any) => {
+    filteredReqs.forEach((r: any) => {
       if (r.selected_all) allPending = true;
       if (Array.isArray(r.course_ids)) {
         r.course_ids.forEach((id: string) => {
@@ -229,12 +264,18 @@ export async function getUserPendingCourseData(): Promise<{
 
     return {
       pendingCourseIds: Array.from(pendingIds),
-      pendingRequests: reqs,
+      pendingRequests: filteredReqs,
       allCoursesPending: allPending && activeSet.size === 0,
+      activePaymentByCourseId,
     };
   } catch (err) {
     console.warn("[getUserPendingCourseData] Error:", err);
-    return { pendingCourseIds: [], pendingRequests: [], allCoursesPending: false };
+    return {
+      pendingCourseIds: [],
+      pendingRequests: [],
+      allCoursesPending: false,
+      activePaymentByCourseId: {},
+    };
   }
 }
 

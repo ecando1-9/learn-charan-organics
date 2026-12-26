@@ -3,6 +3,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { AdminUpcomingCoursesClient, type UpcomingCourseItem } from "@/components/admin/admin-upcoming-courses-client";
 import { AddCourseModal } from "@/components/admin/course-create-form";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
+import { isUnpaidCashfreePendingRequest } from "@/lib/enrollment-amounts";
 
 export const dynamic = "force-dynamic";
 
@@ -39,7 +40,7 @@ export default async function AdminUpcomingCoursesPage() {
         .eq("status", "active"),
       admin
         .from("lms_enrollment_requests")
-        .select("course_ids, course_id, status")
+        .select("course_ids, course_id, status, upi_id, payment_gateway, gateway_payment_id")
         .eq("status", "pending"),
     ]);
 
@@ -50,7 +51,9 @@ export default async function AdminUpcomingCoursesPage() {
       enrollmentsMap.set(e.course_id, cur);
     });
 
-    (pendingRequests ?? []).forEach((r: any) => {
+    (pendingRequests ?? [])
+      .filter((r: any) => !isUnpaidCashfreePendingRequest(r))
+      .forEach((r: any) => {
       const ids: string[] = Array.isArray(r.course_ids)
         ? r.course_ids
         : r.course_id

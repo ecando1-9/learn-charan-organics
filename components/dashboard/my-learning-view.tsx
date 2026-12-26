@@ -396,7 +396,7 @@ export function MyLearningView({
                       href={course.whatsappGroupLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-3 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white py-2.5 px-4 text-xs font-black transition shadow-sm"
+                      className="mt-3 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#008069] hover:bg-[#016B57] text-white py-2.5 px-4 text-xs font-semibold tracking-[0.01em] transition shadow-sm"
                     >
                       <MessageCircle size={15} /> Join WhatsApp Group
                     </a>
