@@ -382,7 +382,7 @@ export function AdminEnrollmentsClient({
         </div>
 
         {/* View Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl sm:rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full lg:w-auto">
           <button
             onClick={() => setActiveTab("pending")}
             className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${

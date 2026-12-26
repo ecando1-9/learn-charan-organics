@@ -26,8 +26,8 @@ const securityHeaders = [
       "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://images.unsplash.com https://unsplash.com https://img.youtube.com https://res.cloudinary.com https://*.b-cdn.net https://i.ytimg.com",
       // Fonts: self
       "font-src 'self' data:",
-      // Iframes: only Bunny Stream embed + YouTube nocookie
-      "frame-src https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com",
+      // Iframes: self/blob for compatible PDF fallback + Bunny Stream embed + YouTube nocookie
+      "frame-src 'self' blob: https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com",
       // API/fetch calls: self + Supabase
       `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net`,
       // Media files (video/audio)

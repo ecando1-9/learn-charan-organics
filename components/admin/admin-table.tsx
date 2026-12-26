@@ -134,7 +134,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
     <div className="space-y-6">
       {/* Filter Tabs & Select All Toggle */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 w-fit">
+        <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full sm:w-fit">
           <button
             onClick={() => setActiveTab("all")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${

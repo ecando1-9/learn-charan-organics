@@ -74,10 +74,13 @@ export function ProtectedPdfViewerModal({
   const [savingBookmark, setSavingBookmark] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [retryKey, setRetryKey] = useState(0);
+  const [blobFallbackUrl, setBlobFallbackUrl] = useState<string | null>(null);
   const router = useRouter();
 
   const pagesContainerRef = useRef<HTMLDivElement>(null);
   const pdfDocRef = useRef<any>(null);
+  const blobFallbackUrlRef = useRef<string | null>(null);
+  const loadedBytesRef = useRef<Uint8Array | null>(null);
 
   useEffect(() => {
     setIsSaved(initialSaved);
@@ -132,9 +135,17 @@ export function ProtectedPdfViewerModal({
       setErrorMsg(null);
       setErrorStatus(null);
       setNumPages(0);
+      if (blobFallbackUrlRef.current) {
+        URL.revokeObjectURL(blobFallbackUrlRef.current);
+        blobFallbackUrlRef.current = null;
+      }
+      loadedBytesRef.current = null;
+      setBlobFallbackUrl(null);
       if (pagesContainerRef.current) {
         pagesContainerRef.current.innerHTML = "";
       }
+
+      let loadedBytes: Uint8Array | null = null;
 
       try {
         const cacheKey = `${courseSlug}::${pdfId}`;
@@ -178,6 +189,10 @@ export function ProtectedPdfViewerModal({
           pdfBytes = rawBytes.slice();
         }
 
+        // Keep an untouched copy in case we need the native browser PDF fallback
+        loadedBytes = pdfBytes.slice();
+        loadedBytesRef.current = loadedBytes;
+
         const pdfjsLib = await loadPdfJs();
 
         const loadingTask = pdfjsLib.getDocument({
@@ -193,7 +208,15 @@ export function ProtectedPdfViewerModal({
         setNumPages(pdfDoc.numPages);
       } catch (err: any) {
         if (!cancelled) {
-          setErrorMsg(err?.message || "Unable to open PDF viewer right now.");
+          if (loadedBytes && loadedBytes.byteLength > 0 && typeof URL !== "undefined") {
+            const pdfBlob = new Blob([loadedBytes.buffer as ArrayBuffer], { type: "application/pdf" });
+            const url = URL.createObjectURL(pdfBlob);
+            blobFallbackUrlRef.current = url;
+            setBlobFallbackUrl(url);
+            setErrorMsg(null);
+          } else {
+            setErrorMsg(err?.message || "Unable to open PDF viewer right now.");
+          }
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -208,6 +231,10 @@ export function ProtectedPdfViewerModal({
         pdfDocRef.current.destroy?.().catch(() => {});
         pdfDocRef.current = null;
       }
+      if (blobFallbackUrlRef.current) {
+        URL.revokeObjectURL(blobFallbackUrlRef.current);
+        blobFallbackUrlRef.current = null;
+      }
     };
   }, [isOpen, courseSlug, pdfId, retryKey]);
 
@@ -221,51 +248,66 @@ export function ProtectedPdfViewerModal({
       const pdfDoc = pdfDocRef.current;
       if (!container || !pdfDoc) return;
 
-      container.innerHTML = "";
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const maxFitWidth = Math.max(260, container.clientWidth - 16);
+      try {
+        container.innerHTML = "";
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const maxFitWidth = Math.max(260, container.clientWidth - 16);
 
-      for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber++) {
-        if (cancelled) return;
-        const page = await pdfDoc.getPage(pageNumber);
-        if (cancelled) return;
+        for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber++) {
+          if (cancelled) return;
+          const page = await pdfDoc.getPage(pageNumber);
+          if (cancelled) return;
 
-        const baseViewport = page.getViewport({ scale: 1 });
-        const responsiveScale =
-          typeof window !== "undefined" && window.innerWidth < 768
-            ? (maxFitWidth / baseViewport.width) * (scale / 1.0)
-            : scale;
+          const baseViewport = page.getViewport({ scale: 1 });
+          const responsiveScale =
+            typeof window !== "undefined" && window.innerWidth < 768
+              ? (maxFitWidth / baseViewport.width) * (scale / 1.0)
+              : scale;
 
-        const viewport = page.getViewport({ scale: Math.max(0.5, responsiveScale) });
+          const viewport = page.getViewport({ scale: Math.max(0.5, responsiveScale) });
 
-        const wrapper = document.createElement("div");
-        wrapper.className =
-          "relative mx-auto mb-5 overflow-hidden rounded-xl bg-white shadow-2xl border border-white/10";
-        wrapper.style.width = `${Math.floor(viewport.width)}px`;
-        wrapper.style.maxWidth = "100%";
+          const wrapper = document.createElement("div");
+          wrapper.className =
+            "relative mx-auto mb-5 overflow-hidden rounded-xl bg-white shadow-2xl border border-white/10";
+          wrapper.style.width = `${Math.floor(viewport.width)}px`;
+          wrapper.style.maxWidth = "100%";
 
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.floor(viewport.width * dpr);
-        canvas.height = Math.floor(viewport.height * dpr);
-        canvas.style.width = "100%";
-        canvas.style.height = "auto";
-        canvas.style.display = "block";
-        canvas.oncontextmenu = (e) => e.preventDefault();
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.floor(viewport.width * dpr);
+          canvas.height = Math.floor(viewport.height * dpr);
+          canvas.style.width = "100%";
+          canvas.style.height = "auto";
+          canvas.style.display = "block";
+          canvas.oncontextmenu = (e) => e.preventDefault();
 
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          }
+
+          const badge = document.createElement("div");
+          badge.className =
+            "pointer-events-none absolute bottom-2 right-2.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold text-white/90";
+          badge.textContent = `Page ${pageNumber} / ${pdfDoc.numPages}`;
+
+          wrapper.appendChild(canvas);
+          wrapper.appendChild(badge);
+          container.appendChild(wrapper);
         }
-
-        const badge = document.createElement("div");
-        badge.className =
-          "pointer-events-none absolute bottom-2 right-2.5 rounded-full bg-black/60 px-2.5 py-0.5 text-[10px] font-bold text-white/90";
-        badge.textContent = `Page ${pageNumber} / ${pdfDoc.numPages}`;
-
-        wrapper.appendChild(canvas);
-        wrapper.appendChild(badge);
-        container.appendChild(wrapper);
+      } catch (renderErr: any) {
+        if (!cancelled) {
+          container.innerHTML = "";
+          const fallbackBytes = loadedBytesRef.current;
+          if (fallbackBytes && fallbackBytes.byteLength > 0 && typeof URL !== "undefined") {
+            const pdfBlob = new Blob([fallbackBytes.buffer as ArrayBuffer], { type: "application/pdf" });
+            const url = URL.createObjectURL(pdfBlob);
+            blobFallbackUrlRef.current = url;
+            setBlobFallbackUrl(url);
+          } else {
+            setErrorMsg(renderErr?.message || "Unable to render PDF pages on this device.");
+          }
+        }
       }
     }
 
@@ -497,6 +539,26 @@ export function ProtectedPdfViewerModal({
             </div>
           );
         })()}
+
+        {blobFallbackUrl && !errorMsg && (
+          <div className="mx-auto max-w-4xl h-full flex flex-col gap-3">
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+              <span>Compatible PDF view active. If scrolling is limited on mobile, tap Download above.</span>
+              <a
+                href={getPdfDownloadHref(courseSlug, pdfId)}
+                download={getPdfDownloadFilename(pdfTitle, courseTitle)}
+                className="underline font-bold text-white"
+              >
+                Download PDF
+              </a>
+            </div>
+            <iframe
+              src={`${blobFallbackUrl}#toolbar=0`}
+              title={pdfTitle}
+              className="w-full flex-1 min-h-[70vh] rounded-xl bg-white border border-white/10 shadow-2xl"
+            />
+          </div>
+        )}
 
         <div ref={pagesContainerRef} className="mx-auto max-w-4xl" />
       </div>

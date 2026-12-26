@@ -284,7 +284,7 @@ export function PaymentsClient({
             className="w-full rounded-2xl border border-forest/15 bg-white pl-10 pr-4 py-2.5 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-leaf dark:bg-white/5 dark:text-cream dark:border-white/10"
           />
         </div>
-        <div className="flex gap-1.5 p-1 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10">
+        <div className="grid grid-cols-4 sm:flex gap-1.5 p-1 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full sm:w-auto">
           {(["all", "pending", "approved", "rejected"] as const).map((f) => (
             <button
               key={f}
