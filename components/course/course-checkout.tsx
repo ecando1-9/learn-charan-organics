@@ -42,6 +42,7 @@ import {
   CashfreeSuccessCard,
   type VerifyResult,
 } from "@/components/course/cashfree-status-view";
+import { PaymentMethodLogos } from "@/components/payment/payment-method-logos";
 
 declare global {
   interface Window {
@@ -170,6 +171,9 @@ export function CourseCheckout({
   const [verifiedResult, setVerifiedResult] = useState<VerifyResult | null>(null);
   const [error, setError] = useState("");
   const [showOtherCourses, setShowOtherCourses] = useState(false);
+  const [showAddCoursePicker, setShowAddCoursePicker] = useState(false);
+  const [draftSelected, setDraftSelected] = useState<Set<string>>(new Set());
+  const [draftDurations, setDraftDurations] = useState<Record<string, string>>({});
   const [checkoutStep, setCheckoutStep] = useState<"bundle" | "payment">("bundle");
   const errorRef = useRef<HTMLDivElement>(null);
 
@@ -195,6 +199,72 @@ export function CourseCheckout({
     setAuthenticated(isAuthenticated);
     setCurrentUserEmail(userEmail);
   }, [isAuthenticated, userEmail]);
+
+  // Live Supabase session sync (prevents stale "Sign in required" banner on mobile Safari/Chrome/resume)
+  useEffect(() => {
+    const supabase = createClient();
+    let active = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!active || !data?.session?.user) return;
+      setAuthenticated(true);
+      setCurrentUserEmail(data.session.user.email ?? userEmail ?? null);
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!active) return;
+      if (session?.user) {
+        setAuthenticated(true);
+        setCurrentUserEmail(session.user.email ?? null);
+      }
+    });
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [userEmail]);
+
+  /**
+   * Sends an authenticated POST to Cashfree API routes with BOTH cookies (`credentials: "include"`)
+   * AND the Supabase Bearer access token. If a mobile cookie rotated and the server returns 401,
+   * automatically refreshes the Supabase session once and retries seamlessly!
+   */
+  async function postWithAuthRetry(url: string, body: Record<string, any>) {
+    const supabase = createClient();
+    const { data: sessionData } = await supabase.auth.getSession();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (sessionData?.session?.access_token) {
+      headers.Authorization = `Bearer ${sessionData.session.access_token}`;
+    }
+
+    let res = await fetch(url, {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+
+    if (res.status === 401) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      if (refreshed?.session?.access_token) {
+        setAuthenticated(true);
+        setCurrentUserEmail(refreshed.session.user?.email ?? currentUserEmail ?? null);
+        res = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${refreshed.session.access_token}`,
+          },
+          credentials: "include",
+          body: JSON.stringify(body),
+          cache: "no-store",
+        });
+      }
+    }
+
+    return res;
+  }
 
   function getCourseActiveVariant(c: CheckoutCourse): CourseDurationVariant {
     const activeId = durations[c.id];
@@ -337,12 +407,7 @@ export function CourseCheckout({
     setError("");
 
     try {
-      const res = await fetch("/api/cashfree/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderId }),
-        cache: "no-store",
-      });
+      const res = await postWithAuthRetry("/api/cashfree/verify", { orderId });
       const data = (await res.json().catch(() => ({}))) as VerifyResult;
 
       if (data?.paid && data?.success) {
@@ -416,14 +481,10 @@ export function CourseCheckout({
         };
       });
 
-      const res = await fetch("/api/cashfree/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          items,
-          customerName: cleanName,
-          customerPhone: cleanPhone,
-        }),
+      const res = await postWithAuthRetry("/api/cashfree/create-order", {
+        items,
+        customerName: cleanName,
+        customerPhone: cleanPhone,
       });
 
       if (res.status === 401) {
@@ -431,7 +492,7 @@ export function CourseCheckout({
         setShowAuthModal(true);
         setPaying(false);
         setStatusMessage("");
-        setError("Please sign in to proceed to payment.");
+        setError("Your session expired. Please sign in once to proceed to payment.");
         return;
       }
 
@@ -750,151 +811,184 @@ export function CourseCheckout({
             </div>
           )}
 
-          {/* Add More Courses */}
+          {/* Compact Add Course Trigger & Draft Picker (OK / Cancel) */}
           {otherCourses.length > 0 && (
-            <div className="rounded-3xl bg-white p-5 sm:p-7 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                <div>
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-[11px] font-black px-3 py-0.5">
-                    Add More Courses
-                  </span>
-                  <h3 className="text-base sm:text-lg font-black text-forest dark:text-cream mt-1">
-                    Add More Masterclasses to Your Order
-                  </h3>
-                  <p className="text-xs text-ink/60 dark:text-cream/60">
-                    Combine multiple formulation masterclasses in a single instant checkout.
+            <div className="rounded-3xl bg-white p-4 sm:p-5 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10 space-y-4">
+              {!showAddCoursePicker ? (
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs sm:text-sm font-bold text-forest dark:text-cream">
+                    Want to add another course?{" "}
+                    <span className="text-ink/50 dark:text-cream/50 font-semibold">
+                      ({otherCourses.length} available)
+                    </span>
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftSelected(new Set(selected));
+                      setDraftDurations({ ...durations });
+                      setShowAddCoursePicker(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-forest hover:bg-leaf dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white px-4 py-2 text-xs font-bold transition shadow-xs shrink-0 cursor-pointer"
+                  >
+                    <Plus size={14} />
+                    <span>Add Course</span>
+                  </button>
                 </div>
-
-                <div className="flex items-center gap-2 self-start shrink-0">
-                  {otherCourses.some((c) => !selected.has(c.id)) ? (
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 pb-3 border-b border-forest/10 dark:border-white/10">
+                    <h3 className="text-sm sm:text-base font-black text-forest dark:text-cream">
+                      Select Courses to Add
+                    </h3>
                     <button
                       type="button"
-                      onClick={() => setSelected(new Set(courses.map((c) => c.id)))}
-                      className="text-xs font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3.5 py-1.5 rounded-full hover:bg-emerald-100 transition cursor-pointer"
+                      onClick={() => setShowAddCoursePicker(false)}
+                      className="rounded-full p-1.5 text-ink/50 hover:bg-forest/5 dark:text-cream/60 dark:hover:bg-white/10 cursor-pointer"
+                      aria-label="Close"
                     >
-                      + Add All ({otherCourses.length})
+                      <X size={16} />
                     </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setSelected(new Set(primaryCourse ? [primaryCourse.id] : []))}
-                      className="text-xs font-bold text-ink/60 dark:text-cream/60 bg-forest/5 dark:bg-white/5 border border-forest/15 dark:border-white/15 px-3.5 py-1.5 rounded-full hover:bg-forest/10 transition cursor-pointer"
-                    >
-                      Reset to Primary Only
-                    </button>
-                  )}
-                </div>
-              </div>
+                  </div>
 
-              <div className="grid gap-4 pt-1">
-                {otherCourses.map((c) => {
-                  const isAdded = selected.has(c.id);
-                  const activeVar = getCourseActiveVariant(c);
-                  const currentPrice = activeVar.price;
+                  <div className="grid gap-3">
+                    {otherCourses.map((c) => {
+                      const isAdded = draftSelected.has(c.id);
+                      const activeVar =
+                        getSelectedVariant(c.variants, draftDurations[c.id]) || {
+                          id: "plan_default",
+                          name: "Standard Access",
+                          price: Number(c.price_inr) || 499,
+                          isDefault: true,
+                        };
+                      const currentPrice = activeVar.price;
 
-                  return (
-                    <div
-                      key={c.id}
-                      className={`rounded-2xl border p-4 sm:p-5 transition-all space-y-3.5 ${
-                        isAdded
-                          ? "border-emerald-600 bg-emerald-50/50 dark:border-emerald-500 dark:bg-emerald-950/25 ring-1 ring-emerald-500/25 shadow-xs"
-                          : "border-forest/10 bg-linen/15 hover:border-forest/25 dark:border-white/10 dark:bg-white/5"
-                      }`}
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3.5">
-                        <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                          <img
-                            src={getThumbnail(c)}
-                            alt={c.title}
-                            className="size-16 sm:size-20 rounded-2xl object-cover shrink-0 border border-forest/10 shadow-xs"
-                          />
-                          <div className="min-w-0 flex-1 space-y-1">
-                            <div className="flex items-center gap-2 flex-wrap">
-                              <h4 className="text-sm sm:text-base font-black text-forest dark:text-cream">
-                                {c.title}
-                              </h4>
-                              {isAdded && (
-                                <span className="rounded-full bg-emerald-600 text-white text-[9px] font-black px-2 py-0.5 shrink-0">
-                                  IN ORDER
-                                </span>
-                              )}
-                              {c.isUpcoming && (
-                                <span className="rounded-full bg-amber-500 text-white text-[9px] font-black px-2 py-0.5 shrink-0">
-                                  UPCOMING
-                                </span>
-                              )}
+                      return (
+                        <div
+                          key={c.id}
+                          className={`rounded-2xl border p-3.5 sm:p-4 transition-all space-y-3 ${
+                            isAdded
+                              ? "border-emerald-600 bg-emerald-50/50 dark:border-emerald-500 dark:bg-emerald-950/25 ring-1 ring-emerald-500/20"
+                              : "border-forest/10 bg-linen/15 dark:border-white/10 dark:bg-white/5"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={getThumbnail(c)}
+                                alt={c.title}
+                                className="size-12 sm:size-14 rounded-xl object-cover shrink-0 border border-forest/10"
+                              />
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <h4 className="text-xs sm:text-sm font-bold text-forest dark:text-cream truncate">
+                                    {c.title}
+                                  </h4>
+                                  {c.isUpcoming && (
+                                    <span className="rounded-full bg-amber-500 text-white text-[9px] font-black px-2 py-0.5 shrink-0">
+                                      UPCOMING
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="text-xs font-black text-leaf dark:text-emerald-400 mt-0.5">
+                                  ₹{currentPrice.toLocaleString("en-IN")}
+                                </p>
+                              </div>
                             </div>
-                            <p className="text-[11px] text-ink/65 dark:text-cream/65 line-clamp-2 leading-relaxed">
-                              {c.description ||
-                                "Comprehensive masterclass with step-by-step HD formulation demonstrations and lab-tested recipes."}
-                            </p>
-                          </div>
-                        </div>
 
-                        <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center gap-2 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-forest/10 dark:border-white/10">
-                          <div className="text-left sm:text-right">
-                            <span className="text-[10px] text-ink/50 dark:text-cream/50 uppercase font-bold tracking-wider block">
-                              Price
-                            </span>
-                            <span className="text-base sm:text-lg font-black text-leaf dark:text-emerald-400">
-                              ₹{currentPrice.toLocaleString("en-IN")}
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraftSelected((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(c.id)) {
+                                    if (next.size > 1) next.delete(c.id);
+                                  } else {
+                                    next.add(c.id);
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className={`shrink-0 px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                                isAdded
+                                  ? "bg-emerald-600 text-white hover:bg-emerald-700"
+                                  : "bg-forest/10 text-forest hover:bg-forest hover:text-white dark:bg-white/10 dark:text-cream dark:hover:bg-emerald-600"
+                              }`}
+                            >
+                              {isAdded ? (
+                                <>
+                                  <Check size={13} /> Added
+                                </>
+                              ) : (
+                                <>
+                                  <Plus size={13} /> Add
+                                </>
+                              )}
+                            </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => toggleCourse(c.id)}
-                            className={`w-full sm:w-auto px-5 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs ${
-                              isAdded
-                                ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                                : "bg-forest text-white hover:bg-leaf dark:bg-emerald-600"
-                            }`}
-                          >
-                            {isAdded ? (
-                              <>
-                                <Check size={14} /> Added
-                              </>
-                            ) : (
-                              <>
-                                <Plus size={14} /> Add (+₹{currentPrice.toLocaleString("en-IN")})
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      </div>
 
-                      {c.variants && c.variants.length > 0 && (
-                        <div className="pt-3 border-t border-forest/10 dark:border-white/10 space-y-2">
-                          <div className="grid gap-2 grid-cols-2 sm:grid-cols-3">
-                            {c.variants.map((v) => {
-                              const isVarSelected = activeVar.id === v.id;
-                              return (
-                                <button
-                                  key={v.id}
-                                  type="button"
-                                  onClick={() => setVariant(c.id, v.id)}
-                                  className={`relative flex items-center justify-between p-2.5 rounded-xl text-left transition-all border-2 cursor-pointer ${
-                                    isVarSelected
-                                      ? "border-emerald-600 bg-white dark:bg-stone-900 shadow-xs ring-1 ring-emerald-500/30"
-                                      : "border-forest/10 bg-white/70 hover:border-forest/25 dark:border-white/10 dark:bg-white/5"
-                                  }`}
-                                >
-                                  <span className="text-xs font-black text-forest dark:text-cream truncate pr-1">
-                                    {v.name}
-                                  </span>
-                                  <span className="text-xs font-black text-leaf dark:text-emerald-400 shrink-0">
-                                    ₹{v.price.toLocaleString("en-IN")}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          </div>
+                          {c.variants && c.variants.length > 1 && (
+                            <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 pt-2 border-t border-forest/10 dark:border-white/10">
+                              {c.variants.map((v) => {
+                                const isVarSelected = activeVar.id === v.id;
+                                return (
+                                  <button
+                                    key={v.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setDraftDurations((prev) => ({
+                                        ...prev,
+                                        [c.id]: v.id,
+                                      }))
+                                    }
+                                    className={`flex items-center justify-between p-2 rounded-xl text-left transition border cursor-pointer ${
+                                      isVarSelected
+                                        ? "border-emerald-600 bg-white dark:bg-stone-900 shadow-xs"
+                                        : "border-forest/10 bg-white/70 dark:border-white/10 dark:bg-white/5"
+                                    }`}
+                                  >
+                                    <span className="text-[11px] font-bold text-forest dark:text-cream truncate pr-1">
+                                      {v.name}
+                                    </span>
+                                    <span className="text-[11px] font-black text-leaf dark:text-emerald-400 shrink-0">
+                                      ₹{v.price.toLocaleString("en-IN")}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* OK & Cancel Action Bar */}
+                  <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-forest/10 dark:border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddCoursePicker(false)}
+                      className="rounded-full border border-forest/20 dark:border-white/20 px-5 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 dark:hover:bg-white/10 transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (draftSelected.size > 0) {
+                          setSelected(new Set(draftSelected));
+                        }
+                        setDurations({ ...draftDurations });
+                        setShowAddCoursePicker(false);
+                      }}
+                      className="rounded-full bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 text-xs font-bold shadow-xs transition cursor-pointer"
+                    >
+                      OK
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -1209,18 +1303,10 @@ export function CourseCheckout({
                 <p className="text-[11px] font-bold text-forest dark:text-cream flex items-center gap-1.5">
                   <CreditCard size={13} className="text-leaf" /> Accepted Payment Methods:
                 </p>
-                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold text-ink/70 dark:text-cream/70">
-                  {["UPI / GPay", "PhonePe", "Paytm", "Credit/Debit Cards", "NetBanking", "Wallets"].map(
-                    (label) => (
-                      <span
-                        key={label}
-                        className="rounded-lg bg-white dark:bg-white/10 border border-forest/10 dark:border-white/10 px-2.5 py-1"
-                      >
-                        {label}
-                      </span>
-                    )
-                  )}
-                </div>
+                <PaymentMethodLogos compact />
+                <p className="text-[10px] text-ink/50 dark:text-cream/50 leading-relaxed">
+                  Supports UPI (GPay, PhonePe, Paytm), Visa, Mastercard, RuPay &amp; Maestro (Credit, Debit, Prepaid, Corporate, Elite &amp; Premium), NetBanking &amp; Wallets. Amex &amp; Diners Club not supported.
+                </p>
               </div>
 
               {/* Error Banner */}

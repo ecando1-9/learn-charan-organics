@@ -19,9 +19,20 @@ async function handleVerify(request: NextRequest, rawOrderId: string) {
   }
 
   const supabase = await createClient();
-  const {
+  let {
     data: { user },
   } = await supabase.auth.getUser();
+
+  if (!user) {
+    const authHeader = request.headers.get("authorization") || "";
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ")
+      ? authHeader.slice(7).trim()
+      : "";
+    if (bearerToken) {
+      const { data: tokenData } = await supabase.auth.getUser(bearerToken);
+      user = tokenData?.user ?? null;
+    }
+  }
 
   if (!user) {
     return NextResponse.json(

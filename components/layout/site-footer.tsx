@@ -1,12 +1,13 @@
 import Link from "next/link";
-import { Facebook, Instagram, Mail, MessageCircle, Youtube, ShieldCheck, ExternalLink } from "lucide-react";
+import { Facebook, Instagram, Mail, MessageCircle, Youtube, ShieldCheck, ExternalLink, CreditCard, Lock } from "lucide-react";
 import { BrandLogo } from "@/components/brand-logo";
+import { PaymentMethodLogos } from "@/components/payment/payment-method-logos";
 
 export function SiteFooter() {
   return (
     <footer className="bg-forest text-cream pb-24 md:pb-0 border-t border-forest/10 dark:border-white/10 dark:bg-[#07140f]">
       <div className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-6">
           {/* Brand & Overview Column */}
           <div className="lg:col-span-2 space-y-4">
             <BrandLogo href="/" />
@@ -55,6 +56,20 @@ export function SiteFooter() {
                 <Mail size={17} />
               </a>
             </div>
+          </div>
+
+          {/* Accepted Payment Methods Column (between Academy & Programs) */}
+          <div className="space-y-3">
+            <h3 className="text-xs font-black uppercase tracking-wider text-leaf flex items-center gap-1.5">
+              <CreditCard size={14} /> Payments
+            </h3>
+            <PaymentMethodLogos compact />
+            <p className="inline-flex items-center gap-1 text-[10px] font-semibold text-cream/65">
+              <Lock size={10} className="text-emerald-400 shrink-0" /> Cashfree PG &middot; 256-bit SSL
+            </p>
+            <p className="text-[10px] text-cream/45 leading-relaxed">
+              UPI, Visa, Mastercard, RuPay &amp; Maestro (Credit, Debit, Prepaid, Corporate, Elite &amp; Premium), NetBanking &amp; Wallets. Amex &amp; Diners Club not supported.
+            </p>
           </div>
 
           {/* Academic Courses */}
@@ -139,7 +154,7 @@ export function SiteFooter() {
         </div>
 
         {/* Bottom Copyright Strip */}
-        <div className="mt-14 pt-8 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-cream/60">
+        <div className="mt-10 pt-6 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-cream/60">
           <p>
             © {new Date().getFullYear()} Charan Organics Academy. All rights reserved.
           </p>
