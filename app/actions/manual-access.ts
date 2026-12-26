@@ -10,6 +10,8 @@ import {
   sendCourseAccessGrantedEmail,
   sendCoursePreEnrollmentInviteEmail,
 } from "@/lib/email";
+import { sendCourseEnrollmentWhatsapp } from "@/lib/whatsapp";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import { generateRandomStudentPassword } from "@/lib/utils";
 import {
   calculateExpiresAt,
@@ -85,7 +87,7 @@ export async function grantManualCourseAccess({
     // 1. Fetch course details to retrieve titles and slugs for notifications
     const { data: courses } = await admin
       .from("lms_courses")
-      .select("id, title, slug")
+      .select("*")
       .in("id", courseIds);
 
     const validCourses = courses ?? [];
@@ -199,21 +201,50 @@ export async function grantManualCourseAccess({
         );
       }
 
-      // Send email confirmation to the existing user
+      // Send email confirmation to the existing user (including WhatsApp group link if set)
+      const coursesForNotify = validCourses.map((c: any) => ({
+        id: c.id,
+        title: c.title,
+        slug: c.slug,
+        durationLabel: formatDurationLabel(normalizedDuration),
+        expiresAt,
+        whatsappGroupLink: getCourseWhatsappLinkFallback(c.id, c.whatsapp_group_link ?? null),
+        isUpcoming: c.availability_status === "upcoming",
+      }));
+
       if (matchedProfile.email) {
         await sendCourseAccessGrantedEmail({
           studentEmail: matchedProfile.email,
           studentName: matchedProfile.full_name || matchedProfile.email.split("@")[0],
-          courses: validCourses.map((c) => ({
-            id: c.id,
-            title: c.title,
-            slug: c.slug,
-            durationLabel: formatDurationLabel(normalizedDuration),
-            expiresAt,
-          })),
+          courses: coursesForNotify,
           activatedAt: effectiveStartDate,
           isFromSignupClaim: false,
         }).catch(() => {});
+      }
+
+      // Send WhatsApp message if student has a saved mobile number
+      try {
+        const { data: authData } = await admin.auth.admin.getUserById(userId);
+        const studentPhone =
+          (authData?.user?.user_metadata?.phone as string) ||
+          authData?.user?.phone ||
+          null;
+        if (studentPhone) {
+          for (const c of coursesForNotify) {
+            sendCourseEnrollmentWhatsapp({
+              toPhone: studentPhone,
+              studentName: matchedProfile.full_name || matchedProfile.email?.split("@")[0] || "Student",
+              courseTitle: c.title,
+              courseSlug: c.slug,
+              amountPaid: perCourseAmount,
+              accessDuration: c.durationLabel,
+              whatsappGroupLink: c.whatsappGroupLink,
+              isUpcoming: c.isUpcoming,
+            }).catch(() => {});
+          }
+        }
+      } catch {
+        // ignore phone lookup notice
       }
 
       revalidatePath("/admin/enrollments");
@@ -353,7 +384,7 @@ export async function grantBulkCourseAccessByEmails({
 
     const { data: courses } = await admin
       .from("lms_courses")
-      .select("id, title, slug")
+      .select("*")
       .in("id", courseIds);
 
     const validCourses = courses ?? [];
@@ -372,7 +403,7 @@ export async function grantBulkCourseAccessByEmails({
       admin.auth.admin.listUsers({ page: 1, perPage: 1000 }).catch(() => ({ data: { users: [] } })),
     ]);
 
-    const emailToAccount = new Map<string, { id: string; full_name: string | null; email: string }>();
+    const emailToAccount = new Map<string, { id: string; full_name: string | null; email: string; phone?: string | null }>();
 
     (allProfiles ?? []).forEach((p: any) => {
       if (p.email) {
@@ -380,6 +411,7 @@ export async function grantBulkCourseAccessByEmails({
           id: p.id,
           full_name: p.full_name || null,
           email: p.email,
+          phone: null,
         });
       }
     });
@@ -387,12 +419,16 @@ export async function grantBulkCourseAccessByEmails({
     ((authRes as any)?.data?.users ?? []).forEach((u: any) => {
       if (u.email) {
         const key = String(u.email).toLowerCase().trim();
+        const authPhone = (u.user_metadata?.phone as string) || u.phone || null;
         if (!emailToAccount.has(key)) {
           emailToAccount.set(key, {
             id: u.id,
             full_name: u.user_metadata?.full_name || u.user_metadata?.name || null,
             email: u.email,
+            phone: authPhone,
           });
+        } else if (authPhone) {
+          emailToAccount.get(key)!.phone = authPhone;
         }
       }
     });
@@ -476,19 +512,38 @@ export async function grantBulkCourseAccessByEmails({
           }
         }
 
+        const bulkCoursesForNotify = validCourses.map((c: any) => ({
+          id: c.id,
+          title: c.title,
+          slug: c.slug,
+          durationLabel: formatDurationLabel(normalizedDuration),
+          expiresAt,
+          whatsappGroupLink: getCourseWhatsappLinkFallback(c.id, c.whatsapp_group_link ?? null),
+          isUpcoming: c.availability_status === "upcoming",
+        }));
+
         const emailSendRes = await sendCourseAccessGrantedEmail({
           studentEmail: email,
           studentName: existing.full_name || email.split("@")[0],
-          courses: validCourses.map((c) => ({
-            id: c.id,
-            title: c.title,
-            slug: c.slug,
-            durationLabel: formatDurationLabel(normalizedDuration),
-            expiresAt,
-          })),
+          courses: bulkCoursesForNotify,
           activatedAt: effectiveStartDate,
           isFromSignupClaim: false,
         }).catch(() => ({ success: false }));
+
+        if (existing.phone) {
+          for (const c of bulkCoursesForNotify) {
+            sendCourseEnrollmentWhatsapp({
+              toPhone: existing.phone,
+              studentName: existing.full_name || email.split("@")[0],
+              courseTitle: c.title,
+              courseSlug: c.slug,
+              amountPaid: perCourseAmount,
+              accessDuration: c.durationLabel,
+              whatsappGroupLink: c.whatsappGroupLink,
+              isUpcoming: c.isUpcoming,
+            }).catch(() => {});
+          }
+        }
 
         results.push({
           email,

@@ -2,6 +2,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createUserNotification } from "@/app/actions/notifications";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { sendCourseAccessGrantedEmail } from "@/lib/email";
+import { sendCourseEnrollmentWhatsapp } from "@/lib/whatsapp";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import {
   calculateExpiresAt,
   clearPreEnrollmentMetaFallback,
@@ -53,6 +55,9 @@ export async function claimPreEnrollments(user: {
       thumbnail_url?: string | null;
       durationLabel?: string;
       expiresAt?: string | null;
+      amountPaid?: number;
+      whatsappGroupLink?: string | null;
+      isUpcoming?: boolean;
     }[] = [];
 
     for (const pre of pendingList) {
@@ -66,7 +71,7 @@ export async function claimPreEnrollments(user: {
       // Fetch course details
       const { data: courses } = await admin
         .from("lms_courses")
-        .select("id, title, slug, thumbnail_url")
+        .select("*")
         .in("id", courseIds);
 
       const validCourses = courses ?? [];
@@ -109,7 +114,7 @@ export async function claimPreEnrollments(user: {
           : "";
 
         // Send celebration notifications
-        for (const course of validCourses) {
+        for (const course of validCourses as any[]) {
           claimedEmailCourses.push({
             id: course.id,
             title: course.title,
@@ -117,6 +122,9 @@ export async function claimPreEnrollments(user: {
             thumbnail_url: course.thumbnail_url,
             durationLabel,
             expiresAt,
+            amountPaid: perCourseAmount,
+            whatsappGroupLink: getCourseWhatsappLinkFallback(course.id, course.whatsapp_group_link ?? null),
+            isUpcoming: course.availability_status === "upcoming",
           });
 
           try {
@@ -161,6 +169,22 @@ export async function claimPreEnrollments(user: {
           activatedAt: effectiveRegistrationDate,
           isFromSignupClaim: true,
         });
+
+        const studentPhone = (user.user_metadata?.phone as string) || null;
+        if (studentPhone) {
+          for (const c of claimedEmailCourses) {
+            sendCourseEnrollmentWhatsapp({
+              toPhone: studentPhone,
+              studentName,
+              courseTitle: c.title,
+              courseSlug: c.slug,
+              amountPaid: c.amountPaid ?? 0,
+              accessDuration: c.durationLabel,
+              whatsappGroupLink: c.whatsappGroupLink,
+              isUpcoming: c.isUpcoming,
+            }).catch(() => {});
+          }
+        }
       } catch (emailErr) {
         console.warn("[claimPreEnrollments] Course access email warning:", emailErr);
       }

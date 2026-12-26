@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -67,6 +68,35 @@ export function CourseEnrollWidget({
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccessMsg, setAuthSuccessMsg] = useState<string | null>(null);
 
+  const [navigating, setNavigating] = useState(false);
+  const [clientAuthenticated, setClientAuthenticated] = useState(isAuthenticated);
+
+  // Keep client auth state strictly synced with the real Supabase session
+  // (prevents showing "Sign In" when the user is already logged in!)
+  useEffect(() => {
+    setClientAuthenticated(isAuthenticated);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    const supabase = createClient();
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (mounted && data?.session?.user) {
+        setClientAuthenticated(true);
+      }
+    });
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      setClientAuthenticated(Boolean(session?.user));
+    });
+    return () => {
+      mounted = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
   const [pendingInfo, setPendingInfo] = useState<{
     isPending: boolean;
     isRejected?: boolean;
@@ -106,12 +136,26 @@ export function CourseEnrollWidget({
 
   const targetEnrollUrl = `/enroll?course=${slug}&plan=${activePlan.id}`;
 
-  function handleEnrollClick() {
-    if (!isAuthenticated) {
-      setShowAuthModal(true);
+  async function handleEnrollClick() {
+    if (clientAuthenticated) {
+      setNavigating(true);
+      window.location.assign(targetEnrollUrl);
       return;
     }
-    router.push(targetEnrollUrl);
+    // Double-check live session before ever popping up the Sign In modal
+    try {
+      const supabase = createClient();
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.user) {
+        setClientAuthenticated(true);
+        setNavigating(true);
+        window.location.assign(targetEnrollUrl);
+        return;
+      }
+    } catch {
+      // fall through to auth modal
+    }
+    setShowAuthModal(true);
   }
 
   async function handleAuthSubmit(e: React.FormEvent) {
@@ -140,9 +184,10 @@ export function CourseEnrollWidget({
             await syncUserProfile();
           } catch (_) {}
           setAuthSuccessMsg("Signed in successfully! Redirecting to checkout…");
+          setClientAuthenticated(true);
           setTimeout(() => {
-            router.push(targetEnrollUrl);
-          }, 600);
+            window.location.assign(targetEnrollUrl);
+          }, 400);
         }
       } else {
         const { data, error } = await supabase.auth.signUp({
@@ -166,9 +211,10 @@ export function CourseEnrollWidget({
             await syncUserProfile();
           } catch (_) {}
           setAuthSuccessMsg("Account created successfully! Proceeding to checkout…");
+          setClientAuthenticated(true);
           setTimeout(() => {
-            router.push(targetEnrollUrl);
-          }, 800);
+            window.location.assign(targetEnrollUrl);
+          }, 500);
         }
       }
     } catch (err: any) {
@@ -364,52 +410,79 @@ export function CourseEnrollWidget({
       )}
 
       {/* Security & Verification Banner */}
-      <div className="rounded-2xl bg-amber-500/10 border border-amber-500/20 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-2">
-        <span>💳 Instant UPI QR Checkout & Fast Manual Approval</span>
+      <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+        <span>⚡ Instant Online Payment (UPI, Cards, NetBanking) &middot; Auto-Unlock Access</span>
       </div>
 
       {/* Primary Proceed CTA Button */}
       <div className="pt-1 space-y-2">
-        <button
-          type="button"
-          onClick={handleEnrollClick}
-          className={`w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
-            isUpcoming
-              ? "bg-amber-500 hover:bg-amber-600 shadow-amber-600/25"
-              : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-700/25"
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Lock size={16} />
-            <span>
-              {isAuthenticated
-                ? isUpcoming
-                  ? "Pre-Book Course Now"
+        {clientAuthenticated ? (
+          <Link
+            href={targetEnrollUrl}
+            onClick={() => setNavigating(true)}
+            className={`w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
+              navigating ? "opacity-80 pointer-events-none" : ""
+            } ${
+              isUpcoming
+                ? "bg-amber-500 hover:bg-amber-600 shadow-amber-600/25"
+                : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-700/25"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              {navigating ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <Lock size={16} />
+              )}
+              <span>
+                {navigating
+                  ? "Opening Payment Page…"
+                  : isUpcoming
+                  ? "Pre-Book & Pay Now"
                   : isExpired
-                  ? "Re-Enroll in Course"
-                  : "Proceed to Checkout"
-                : isUpcoming
-                ? "Sign In to Pre-Book"
-                : isExpired
-                ? "Sign In to Re-Enroll"
-                : "Sign In to Enroll"}{" "}
-              &middot; {formatCurrency(activePlan.price)}
+                  ? "Re-Enroll & Pay Now"
+                  : "Proceed to Pay"}{" "}
+                &middot; {formatCurrency(activePlan.price)}
+              </span>
             </span>
-          </span>
-          <ArrowRight size={16} />
-        </button>
+            <ArrowRight size={16} />
+          </Link>
+        ) : (
+          <button
+            type="button"
+            onClick={handleEnrollClick}
+            className={`w-full flex items-center justify-between gap-2 py-3.5 sm:py-4 px-6 text-xs sm:text-sm font-black rounded-full text-white shadow-lg transition-transform hover:scale-[1.01] active:scale-[0.99] cursor-pointer ${
+              isUpcoming
+                ? "bg-amber-500 hover:bg-amber-600 shadow-amber-600/25"
+                : "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-700/25"
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <Lock size={16} />
+              <span>
+                {isUpcoming
+                  ? "Sign In to Pre-Book"
+                  : isExpired
+                  ? "Sign In to Re-Enroll"
+                  : "Sign In to Enroll"}{" "}
+                &middot; {formatCurrency(activePlan.price)}
+              </span>
+            </span>
+            <ArrowRight size={16} />
+          </button>
+        )}
 
-        {!isAuthenticated && (
+        {!clientAuthenticated && (
           <p className="text-[11px] text-center text-ink/50 dark:text-cream/50">
             🔒 Student account required &middot; Please sign in to proceed to payment
           </p>
         )}
       </div>
 
-      {/* ══════════════ AUTH MODAL POPUP ══════════════ */}
-      {showAuthModal && (
+      {/* ══════════════ AUTH MODAL POPUP (Portal escapes sidebar backdrop-filter!) ══════════════ */}
+      {showAuthModal && typeof document !== "undefined" && createPortal(
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in duration-200"
+          className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in duration-200"
           onClick={() => {
             setShowAuthModal(false);
             setAuthError(null);
@@ -594,7 +667,8 @@ export function CourseEnrollWidget({
               🔒 Secured by Supabase Auth &middot; Charan Organics Academy
             </p>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

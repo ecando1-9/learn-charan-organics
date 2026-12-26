@@ -9,8 +9,8 @@ const securityHeaders = [
   { key: "X-XSS-Protection", value: "1; mode=block" },
   // Don't send referrer info to external sites
   { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-  // Prevent access to device camera/mic/location from the site
-  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=()" },
+  // Prevent access to device camera/mic/location from the site (allow payment for Cashfree Checkout)
+  { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
   // Force HTTPS for 1 year (enable on production only)
   { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
   // Content Security Policy — blocks XSS, data injection, rogue scripts
@@ -18,18 +18,18 @@ const securityHeaders = [
     key: "Content-Security-Policy",
     value: [
       "default-src 'self'",
-      // Scripts: self + Bunny player + inline scripts Next.js needs
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://iframe.mediadelivery.net https://cdn.jsdelivr.net",
+      // Scripts: self + Bunny player + Cashfree Checkout SDK + inline scripts Next.js needs
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://iframe.mediadelivery.net https://cdn.jsdelivr.net https://sdk.cashfree.com",
       // Styles: self + inline
       "style-src 'self' 'unsafe-inline'",
-      // Images: self + Unsplash + Pexels + Pixabay + YouTube + Cloudinary + Bunny CDN + data URIs
-      "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://images.unsplash.com https://unsplash.com https://img.youtube.com https://res.cloudinary.com https://*.b-cdn.net https://i.ytimg.com",
+      // Images: self + Unsplash + Pexels + Pixabay + YouTube + Cloudinary + Bunny CDN + Cashfree + data URIs
+      "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://images.unsplash.com https://unsplash.com https://img.youtube.com https://res.cloudinary.com https://*.b-cdn.net https://i.ytimg.com https://*.cashfree.com",
       // Fonts: self
       "font-src 'self' data:",
-      // Iframes: self/blob for compatible PDF fallback + Bunny Stream embed + YouTube nocookie
-      "frame-src 'self' blob: https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com",
-      // API/fetch calls: self + Supabase
-      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net`,
+      // Iframes: self/blob for compatible PDF fallback + Bunny Stream embed + YouTube nocookie + Cashfree Checkout
+      "frame-src 'self' blob: https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
+      // API/fetch calls: self + Supabase + Bunny + Cashfree
+      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com`,
       // Media files (video/audio)
       "media-src 'self' blob: https://*.b-cdn.net",
       // Workers

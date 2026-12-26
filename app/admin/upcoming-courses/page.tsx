@@ -2,6 +2,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { AdminUpcomingCoursesClient, type UpcomingCourseItem } from "@/components/admin/admin-upcoming-courses-client";
 import { AddCourseModal } from "@/components/admin/course-create-form";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -86,6 +87,7 @@ export default async function AdminUpcomingCoursesPage() {
       created_at: row.created_at,
       availability_status: row.availability_status || "upcoming",
       launch_date: row.launch_date || null,
+      whatsapp_group_link: getCourseWhatsappLinkFallback(row.id, row.whatsapp_group_link ?? null),
       preBookCount: stats.count,
       totalRevenueInr: stats.totalAmount,
       pendingRequestsCount: pending,

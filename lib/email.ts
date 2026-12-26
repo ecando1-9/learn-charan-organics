@@ -9,6 +9,9 @@ export interface CourseUnlockedItem {
   thumbnail_url?: string | null;
   duration?: string;
   planName?: string;
+  whatsappGroupLink?: string | null;
+  isUpcoming?: boolean;
+  launchDate?: string | null;
 }
 
 export interface EnrollmentApprovalEmailParams {
@@ -20,6 +23,7 @@ export interface EnrollmentApprovalEmailParams {
   requestId?: string;
   appUrl?: string;
   requestedCourseTitles?: string | null;
+  paymentGatewayLabel?: string;
 }
 
 /**
@@ -54,6 +58,7 @@ export async function sendEnrollmentApprovalEmail({
   requestId,
   appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.NODE_ENV === "development" ? "http://localhost:3000" : "https://learn.charanorganics.com"),
   requestedCourseTitles,
+  paymentGatewayLabel,
 }: EnrollmentApprovalEmailParams) {
   const apiKey = process.env.RESEND_API_KEY;
 
@@ -83,6 +88,36 @@ export async function sendEnrollmentApprovalEmail({
     const coursesDashboardLink = `${appUrl}/dashboard/courses`;
     const certificatesDashboardLink = `${appUrl}/dashboard/certificates`;
     const communityLink = `${appUrl}/community`;
+
+    const whatsappCourses = courses.filter((c) => Boolean(c.whatsappGroupLink));
+    const whatsappBannerHtml =
+      whatsappCourses.length > 0
+        ? `
+              <!-- Official Batch WhatsApp Group Invite Box -->
+              <div style="background-color: #ecfdf5; border: 2px solid #25D366; border-radius: 18px; padding: 20px 22px; margin-bottom: 26px;">
+                <div style="color: #065f46; font-weight: 900; font-size: 13px; text-transform: uppercase; letter-spacing: 0.7px; margin-bottom: 8px;">
+                  &#128172; Join Your Batch WhatsApp Group
+                </div>
+                <p style="color: #047857; font-size: 13px; line-height: 1.55; margin: 0 0 14px 0;">
+                  You now have private access to the official WhatsApp group for updates, launch alerts, and faculty support:
+                </p>
+                ${whatsappCourses
+                  .map(
+                    (c) => `
+                  <div style="margin-bottom: 10px;">
+                    <div style="font-size: 13px; font-weight: 800; color: #0b291b; margin-bottom: 6px;">${escapeHtml(c.title)}</div>
+                    <a href="${escapeHtml(c.whatsappGroupLink!)}" target="_blank" rel="noopener noreferrer" style="background-color: #25D366; color: #ffffff; text-decoration: none; font-size: 13px; font-weight: 800; padding: 11px 22px; border-radius: 50px; display: inline-block;">
+                      Join WhatsApp Group &rarr;
+                    </a>
+                    <div style="font-size: 11px; color: #4b5563; margin-top: 4px; word-break: break-all;">
+                      Link: <a href="${escapeHtml(c.whatsappGroupLink!)}" style="color: #166534;">${escapeHtml(c.whatsappGroupLink!)}</a>
+                    </div>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+        `
+        : "";
 
     // Corporate Course Cards HTML with Direct Action Buttons
     const coursesListHtml = courses
@@ -125,14 +160,10 @@ export async function sendEnrollmentApprovalEmail({
                       <tr>
                         <td style="border-radius: 50px; background-color: #166534;">
                           <a href="${directCourseUrl}" target="_blank" rel="noopener noreferrer" style="padding: 12px 24px; border-radius: 50px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 13px; color: #ffffff; font-weight: 800; text-decoration: none; display: inline-block; letter-spacing: 0.3px;">
-                            &#9654; Launch Course Player &rarr;
+                            ${c.isUpcoming ? "View Course Details &rarr;" : "&#9654; Launch Course Player &rarr;"}
                           </a>
                         </td>
-                        <td style="padding-left: 14px;">
-                          <a href="${overviewCourseUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 12px; color: #166534; font-weight: 700; text-decoration: underline;">
-                            View Curriculum &amp; Notes &rarr;
-                          </a>
-                        </td>
+                        ${c.whatsappGroupLink ? `<td style="padding-left: 10px;"><a href="${escapeHtml(c.whatsappGroupLink)}" target="_blank" rel="noopener noreferrer" style="padding: 12px 20px; border-radius: 50px; background-color: #25D366; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 12px; color: #ffffff; font-weight: 800; text-decoration: none; display: inline-block;">Join WhatsApp Group &rarr;</a></td>` : `<td style="padding-left: 14px;"><a href="${overviewCourseUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 12px; color: #166534; font-weight: 700; text-decoration: underline;">View Curriculum &amp; Notes &rarr;</a></td>`}
                       </tr>
                     </table>
                   </td>
@@ -216,6 +247,8 @@ export async function sendEnrollmentApprovalEmail({
                 Welcome to <strong>Charan Organics Academy</strong>! We are thrilled to confirm that your enrollment has been officially accepted. You now hold certified student privileges with unrestricted access to your masterclasses, downloadable formula recipe sheets, and private peer community.
               </p>
 
+              ${whatsappBannerHtml}
+
               <!-- Corporate Enrollment Receipt / Invoice Box -->
               <table width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8faf7; border: 1px solid #dbe7df; border-radius: 18px; margin-bottom: 28px; overflow: hidden;">
                 <tr>
@@ -256,10 +289,10 @@ export async function sendEnrollmentApprovalEmail({
                             Payment Status
                           </div>
                           <div style="font-size: 14px; font-weight: 800; color: #065f46;">
-                            &#10003; Verified &amp; Approved (UPI)
+                            &#10003; Verified &amp; Paid (${escapeHtml(paymentGatewayLabel || "Online Payment")})
                           </div>
                           <div style="font-size: 12px; color: #4b5563; margin-top: 1px;">
-                            ${utrNumber ? `UTR Ref: <strong style="font-family: monospace;">${escapeHtml(utrNumber)}</strong>` : "Verified Bank Transfer"}
+                            ${utrNumber ? `Ref: <strong style="font-family: monospace;">${escapeHtml(utrNumber)}</strong>` : "Verified Payment"}
                           </div>
                         </td>
                       </tr>
@@ -1098,6 +1131,8 @@ export interface CourseAccessGrantedEmailItem {
   thumbnail_url?: string | null;
   durationLabel?: string;
   expiresAt?: string | null;
+  whatsappGroupLink?: string | null;
+  isUpcoming?: boolean;
 }
 
 export interface CourseAccessGrantedEmailParams {
@@ -1186,9 +1221,19 @@ export async function sendCourseAccessGrantedEmail({
               <p style="margin: 0 0 12px 0; font-size: 12px; color: #047857; font-weight: 700;">
                 ⏱️ Access Validity: ${validityText}
               </p>
-              <a href="${directLearnUrl}" target="_blank" rel="noopener noreferrer" style="background-color: #166534; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 800; padding: 10px 22px; border-radius: 50px; display: inline-block;">
-                &#9654; Start Watching Course &rarr;
+              <a href="${directLearnUrl}" target="_blank" rel="noopener noreferrer" style="background-color: #166534; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 800; padding: 10px 22px; border-radius: 50px; display: inline-block; margin-right: 8px;">
+                ${c.isUpcoming ? "View Course Details &rarr;" : "&#9654; Start Watching Course &rarr;"}
               </a>
+              ${
+                c.whatsappGroupLink
+                  ? `<a href="${escapeHtml(c.whatsappGroupLink)}" target="_blank" rel="noopener noreferrer" style="background-color: #25D366; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 800; padding: 10px 20px; border-radius: 50px; display: inline-block; margin-top: 6px;">
+                      Join WhatsApp Group &rarr;
+                    </a>
+                    <div style="font-size: 11px; color: #4b5563; margin-top: 6px; word-break: break-all;">
+                      WhatsApp Group Link: <a href="${escapeHtml(c.whatsappGroupLink)}" style="color: #166534;">${escapeHtml(c.whatsappGroupLink)}</a>
+                    </div>`
+                  : ""
+              }
             </td>
           </tr>
         </table>`;

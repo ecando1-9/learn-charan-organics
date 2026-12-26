@@ -19,6 +19,10 @@ export type PaymentRecord = {
   selected_all: boolean;
   requested_at: string;
   admin_note: string | null;
+  payment_gateway?: string | null;
+  gateway_order_id?: string | null;
+  gateway_payment_id?: string | null;
+  gateway_payment_method?: string | null;
   lms_profiles: { full_name: string | null; email: string } | null;
 };
 
@@ -105,6 +109,10 @@ export default async function AdminPaymentsPage() {
       selected_all: Boolean(r.selected_all),
       requested_at: r.requested_at || new Date().toISOString(),
       admin_note: r.admin_note ?? null,
+      payment_gateway: r.payment_gateway ?? (typeof r.upi_id === "string" && r.upi_id.toLowerCase().includes("cashfree") ? "cashfree" : null),
+      gateway_order_id: r.gateway_order_id ?? null,
+      gateway_payment_id: r.gateway_payment_id ?? null,
+      gateway_payment_method: r.gateway_payment_method ?? null,
       lms_profiles: r.user_id ? profileMap.get(r.user_id) ?? null : null,
     };
   });

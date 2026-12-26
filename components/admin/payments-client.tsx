@@ -29,6 +29,10 @@ export type PaymentRecord = {
   selected_all: boolean;
   requested_at: string;
   admin_note: string | null;
+  payment_gateway?: string | null;
+  gateway_order_id?: string | null;
+  gateway_payment_id?: string | null;
+  gateway_payment_method?: string | null;
   lms_profiles: { full_name: string | null; email: string } | null;
 };
 
@@ -387,57 +391,84 @@ export function PaymentsClient({
                     );
                   })()}
 
-                  {/* UTR + UPI */}
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-2xl bg-linen dark:bg-white/5 p-3.5 border border-forest/5 dark:border-white/5">
-                      <p className="text-[11px] font-bold text-ink/50 dark:text-cream/50 uppercase mb-0.5">UTR / Txn ID</p>
-                      <p className="text-sm font-black text-forest dark:text-cream font-mono break-all">
-                        {r.utr_number ?? <span className="font-normal text-ink/40 dark:text-cream/40">—</span>}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-linen dark:bg-white/5 p-3.5 border border-forest/5 dark:border-white/5">
-                      <p className="text-[11px] font-bold text-ink/50 dark:text-cream/50 uppercase mb-0.5">UPI ID</p>
-                      <p className="text-sm font-semibold text-forest dark:text-cream truncate">
-                        {r.upi_id ?? "8985482084@hdfc"}
-                      </p>
-                    </div>
-                  </div>
+                  {/* UTR + UPI / Payment Gateway */}
+                  {(() => {
+                    const isCashfree =
+                      r.payment_gateway === "cashfree" ||
+                      Boolean(r.upi_id?.toLowerCase().includes("cashfree"));
+                    return (
+                      <>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div className="rounded-2xl bg-linen dark:bg-white/5 p-3.5 border border-forest/5 dark:border-white/5">
+                            <p className="text-[11px] font-bold text-ink/50 dark:text-cream/50 uppercase mb-0.5">
+                              {isCashfree ? "Bank Ref / Cashfree ID" : "UTR / Txn ID"}
+                            </p>
+                            <p className="text-sm font-black text-forest dark:text-cream font-mono break-all">
+                              {r.utr_number ?? <span className="font-normal text-ink/40 dark:text-cream/40">—</span>}
+                            </p>
+                          </div>
+                          <div className="rounded-2xl bg-linen dark:bg-white/5 p-3.5 border border-forest/5 dark:border-white/5">
+                            <p className="text-[11px] font-bold text-ink/50 dark:text-cream/50 uppercase mb-0.5">
+                              {isCashfree ? "Payment Gateway" : "UPI ID"}
+                            </p>
+                            <p className="text-sm font-semibold text-forest dark:text-cream truncate">
+                              {r.upi_id ?? "Cashfree PG"}
+                            </p>
+                          </div>
+                        </div>
 
-                  {/* Payment Proof Screenshot */}
-                  <div className="rounded-2xl border border-forest/10 dark:border-white/10 overflow-hidden bg-linen/50 dark:bg-white/[0.02]">
-                    <div className="flex items-center justify-between px-4 py-2.5 border-b border-forest/10 dark:border-white/10">
-                      <p className="text-xs font-black text-forest dark:text-cream flex items-center gap-1.5">
-                        <span>🧾</span> Payment Screenshot
-                      </p>
-                      {r.payment_proof_url && (
-                        <button
-                          onClick={() => setProofModal({ url: r.payment_proof_url!, name })}
-                          className="flex items-center gap-1 text-xs font-bold text-leaf hover:underline"
-                        >
-                          <ExternalLink size={12} /> View Full Screen
-                        </button>
-                      )}
-                    </div>
+                        {isCashfree ? (
+                          <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] px-4 py-3 text-xs text-emerald-900 dark:text-emerald-200 flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-black flex items-center gap-1.5">
+                              <ShieldCheck size={15} className="text-emerald-600 dark:text-emerald-400" />
+                              Charan Organics Academy &middot; Verified Online via Cashfree PG
+                            </span>
+                            {r.gateway_order_id && (
+                              <span className="font-mono text-[11px] font-bold opacity-80">
+                                {r.gateway_order_id}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          /* Payment Proof Screenshot (Legacy manual UPI records) */
+                          <div className="rounded-2xl border border-forest/10 dark:border-white/10 overflow-hidden bg-linen/50 dark:bg-white/[0.02]">
+                            <div className="flex items-center justify-between px-4 py-2.5 border-b border-forest/10 dark:border-white/10">
+                              <p className="text-xs font-black text-forest dark:text-cream flex items-center gap-1.5">
+                                <span>🧾</span> Payment Screenshot
+                              </p>
+                              {r.payment_proof_url && (
+                                <button
+                                  onClick={() => setProofModal({ url: r.payment_proof_url!, name })}
+                                  className="flex items-center gap-1 text-xs font-bold text-leaf hover:underline"
+                                >
+                                  <ExternalLink size={12} /> View Full Screen
+                                </button>
+                              )}
+                            </div>
 
-                    {r.payment_proof_url ? (
-                      <button
-                        onClick={() => setProofModal({ url: r.payment_proof_url!, name })}
-                        className="block w-full text-center p-2 hover:opacity-95 transition"
-                        title="Click to zoom in"
-                      >
-                        <img
-                          src={r.payment_proof_url}
-                          alt="Payment screenshot"
-                          className="w-full max-h-48 object-contain rounded-xl mx-auto"
-                        />
-                      </button>
-                    ) : (
-                      <div className="flex flex-col items-center justify-center gap-1.5 py-6">
-                        <ImageOff size={24} className="text-ink/30 dark:text-cream/30" />
-                        <p className="text-xs text-ink/40 dark:text-cream/40">No screenshot uploaded</p>
-                      </div>
-                    )}
-                  </div>
+                            {r.payment_proof_url ? (
+                              <button
+                                onClick={() => setProofModal({ url: r.payment_proof_url!, name })}
+                                className="block w-full text-center p-2 hover:opacity-95 transition"
+                                title="Click to zoom in"
+                              >
+                                <img
+                                  src={r.payment_proof_url}
+                                  alt="Payment screenshot"
+                                  className="w-full max-h-48 object-contain rounded-xl mx-auto"
+                                />
+                              </button>
+                            ) : (
+                              <div className="flex flex-col items-center justify-center gap-1.5 py-6">
+                                <ImageOff size={24} className="text-ink/30 dark:text-cream/30" />
+                                <p className="text-xs text-ink/40 dark:text-cream/40">No screenshot uploaded</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    );
+                  })()}
 
                   {r.admin_note && (
                     <p className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/20 rounded-xl px-3.5 py-2.5 border border-amber-500/20">

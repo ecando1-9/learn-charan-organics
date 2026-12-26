@@ -9,7 +9,7 @@ import { EditCourseModal } from "@/components/admin/course-create-form";
 import { CourseAccessManagerModal } from "@/components/admin/course-access-manager-modal";
 import {
   Eye, EyeOff, ImageOff, Loader2, Sparkles, Youtube, Users,
-  CheckSquare, Square, MoreVertical, Pencil, Trash2, CheckCircle2, X, Clock, Calendar
+  CheckSquare, Square, MoreVertical, Pencil, Trash2, CheckCircle2, X, Clock, Calendar, MessageCircle
 } from "lucide-react";
 import {
   toggleCourseVisibility,
@@ -427,6 +427,31 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                         {course.description}
                       </p>
                     )}
+                    {/* WhatsApp Group Link Status for every paid course */}
+                    {course.price_inr > 0 && (
+                      <div className="mt-2">
+                        {course.whatsapp_group_link ? (
+                          <a
+                            href={course.whatsapp_group_link}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/12 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 px-2.5 py-1 text-[10px] font-black hover:bg-emerald-500/20 transition"
+                          >
+                            <MessageCircle size={12} className="text-[#25D366]" />
+                            WhatsApp Group Linked
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setEditingCourse(course)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-dashed border-amber-500/40 px-2.5 py-1 text-[10px] font-bold hover:bg-amber-500/20 transition cursor-pointer"
+                          >
+                            <MessageCircle size={12} />
+                            + Add WhatsApp Group Link
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   {/* Individual Price Display */}
@@ -560,6 +585,7 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             sortOrder: editingCourse.sort_order ?? 999,
             availabilityStatus: (editingCourse.availability_status as any) || "available",
             launchDate: editingCourse.launch_date || null,
+            whatsappGroupLink: editingCourse.whatsapp_group_link || "",
           }}
           onDone={() => setEditingCourse(null)}
         />

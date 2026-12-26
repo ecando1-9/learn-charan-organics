@@ -7,6 +7,8 @@ import { checkUserIsAdmin, ensureLmsProfile } from "@/lib/supabase/profile";
 import { allocateCourseAmounts } from "@/lib/enrollment-amounts";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
 import { sendEnrollmentApprovalEmail, sendAdminCourseAccessRequestEmail } from "@/lib/email";
+import { sendCourseEnrollmentWhatsapp } from "@/lib/whatsapp";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import { getAdminNotificationEmails, getAdminNotificationSettings } from "@/lib/admin-settings";
 import { createUserNotification } from "@/app/actions/notifications";
 import {
@@ -195,7 +197,7 @@ export async function approveEnrollment(requestId: string) {
   if (courseIds.length > 0) {
     const { data: courses } = await admin
       .from("lms_courses")
-      .select("id, title, slug, price_inr, is_free, thumbnail_url")
+      .select("*")
       .in("id", courseIds);
 
     fetchedCourses = (courses ?? []).filter((course: any) =>
@@ -352,43 +354,76 @@ export async function approveEnrollment(requestId: string) {
 
   let studentEmail = profile?.email;
   let studentName = profile?.full_name;
+  let studentPhone: string | null = null;
 
-  if (!studentEmail && request.user_id) {
+  if (request.user_id) {
     try {
       const { data: authUserData } = await admin.auth.admin.getUserById(request.user_id);
-      studentEmail = authUserData?.user?.email ?? null;
+      if (!studentEmail) studentEmail = authUserData?.user?.email ?? null;
       if (!studentName && authUserData?.user?.user_metadata) {
         studentName = (authUserData.user.user_metadata.full_name || authUserData.user.user_metadata.name) as string;
       }
+      studentPhone =
+        (authUserData?.user?.user_metadata?.phone as string) ||
+        authUserData?.user?.phone ||
+        null;
     } catch (authErr) {
       console.error("[Enrollment] Error fetching auth user email:", authErr);
     }
   }
 
+  const enrichedEmailCourses = fetchedCourses.map((c: any) => ({
+    id: c.id,
+    title: c.title,
+    price: Number(c.price_inr) || 0,
+    slug: c.slug,
+    thumbnail_url: c.thumbnail_url || null,
+    planName: courseValidityLabels.get(c.id),
+    whatsappGroupLink: getCourseWhatsappLinkFallback(c.id, c.whatsapp_group_link ?? null),
+    isUpcoming: c.availability_status === "upcoming",
+    launchDate: c.launch_date || null,
+  }));
+
+  // Fire email + WhatsApp in parallel with Promise.allSettled so neither can block or fail approval
+  const notifyTasks: Promise<any>[] = [];
+
   if (studentEmail) {
-    try {
-      const emailResult = await sendEnrollmentApprovalEmail({
+    notifyTasks.push(
+      sendEnrollmentApprovalEmail({
         studentEmail,
         studentName: studentName || studentEmail.split("@")[0] || "Valued Learner",
-        courses: fetchedCourses.map((c: any) => ({
-          id: c.id,
-          title: c.title,
-          price: Number(c.price_inr) || 0,
-          slug: c.slug,
-          thumbnail_url: c.thumbnail_url || null,
-          planName: courseValidityLabels.get(c.id),
-        })),
+        courses: enrichedEmailCourses,
         totalAmount: Number(request.amount_inr) || 0,
         utrNumber: request.utr_number,
         requestId,
         requestedCourseTitles: request.course_title,
-      });
-      if (!emailResult.success) {
-        console.warn("[Enrollment] Email dispatch warning:", emailResult.error);
-      }
-    } catch (emailErr) {
-      console.error("[Email Notification] Could not send approval email:", emailErr);
+      }).catch((emailErr) => {
+        console.error("[Email Notification] Could not send approval email:", emailErr);
+      })
+    );
+  }
+
+  if (studentPhone) {
+    for (const c of enrichedEmailCourses) {
+      notifyTasks.push(
+        sendCourseEnrollmentWhatsapp({
+          toPhone: studentPhone,
+          studentName: studentName || studentEmail?.split("@")[0] || "Student",
+          courseTitle: c.title,
+          courseSlug: c.slug,
+          amountPaid: courseAmounts.get(c.id) ?? (Number(request.amount_inr) || 0),
+          accessDuration: c.planName || "Lifetime Access",
+          whatsappGroupLink: c.whatsappGroupLink,
+          isUpcoming: c.isUpcoming,
+        }).catch((waErr) => {
+          console.warn("[approveEnrollment] WhatsApp send warning:", waErr?.message);
+        })
+      );
     }
+  }
+
+  if (notifyTasks.length > 0) {
+    await Promise.allSettled(notifyTasks);
   }
 
   revalidatePath("/admin/enrollments");
@@ -525,10 +560,11 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
     const admin = createAdminClient();
     let courseId = courseSlugOrId;
     let courseTitle = "";
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(courseSlugOrId);
     const { data: courseRow } = await admin
       .from("lms_courses")
       .select("id, title")
-      .or(`slug.eq.${courseSlugOrId},id.eq.${courseSlugOrId}`)
+      .eq(isUuid ? "id" : "slug", courseSlugOrId)
       .maybeSingle();
 
     if (courseRow) {
@@ -562,13 +598,21 @@ export async function checkCoursePendingStatus(courseSlugOrId: string) {
 
     const { data: reqs } = await admin
       .from("lms_enrollment_requests")
-      .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at")
+      .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, upi_id, payment_gateway")
       .eq("user_id", user.id)
       .eq("status", "pending")
       .order("requested_at", { ascending: false });
 
-    if (reqs && reqs.length > 0) {
-      const matched = reqs.find(
+    // Ignore unpaid/abandoned Cashfree gateway orders so students can always retry checkout
+    const manualPendingReqs = (reqs || []).filter((r: any) => {
+      const isCashfree =
+        r.payment_gateway === "cashfree" ||
+        (typeof r.upi_id === "string" && r.upi_id.toLowerCase().includes("cashfree"));
+      return !isCashfree;
+    });
+
+    if (manualPendingReqs.length > 0) {
+      const matched = manualPendingReqs.find(
         (r: any) =>
           r.selected_all ||
           (Array.isArray(r.course_ids) && r.course_ids.includes(courseId)) ||

@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import {
   Calendar, CheckCircle2, Clock, Edit3, Eye, EyeOff, IndianRupee,
-  Loader2, Pencil, PlayCircle, Plus, Sparkles, Upload, Users, Video
+  Loader2, MessageCircle, Pencil, PlayCircle, Plus, Sparkles, Upload, Users, Video
 } from "lucide-react";
 import { formatCurrency, formatISTDate, isLaunchDateInFutureIST } from "@/lib/utils";
 import { EditCourseModal } from "@/components/admin/course-create-form";
@@ -28,6 +28,7 @@ export type UpcomingCourseItem = {
   created_at: string;
   availability_status: string;
   launch_date: string | null;
+  whatsapp_group_link?: string | null;
   preBookCount: number;
   totalRevenueInr: number;
   pendingRequestsCount: number;
@@ -156,6 +157,30 @@ export function AdminUpcomingCoursesClient({
                       </span>
                     </div>
 
+                    {/* WhatsApp Group Link Status */}
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-bold">
+                      {course.whatsapp_group_link ? (
+                        <a
+                          href={course.whatsapp_group_link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-500/30 px-2.5 py-1 hover:bg-emerald-500/25 transition"
+                        >
+                          <MessageCircle size={12} className="text-[#25D366]" />
+                          <span>WhatsApp Group Linked</span>
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setEditingCourse(course)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-red-500/10 text-red-700 dark:text-red-300 border border-red-500/40 px-2.5 py-1 hover:bg-red-500/20 transition cursor-pointer"
+                        >
+                          <MessageCircle size={12} />
+                          <span>Required: Add WhatsApp Group Link *</span>
+                        </button>
+                      )}
+                    </div>
+
                     {course.description && (
                       <p className="mt-2 text-xs text-ink/60 dark:text-cream/60 line-clamp-2">
                         {course.description}
@@ -225,6 +250,7 @@ export function AdminUpcomingCoursesClient({
             sortOrder: editingCourse.sort_order ?? 1,
             availabilityStatus: "upcoming",
             launchDate: editingCourse.launch_date,
+            whatsappGroupLink: editingCourse.whatsapp_group_link || "",
           }}
           onDone={() => setEditingCourse(null)}
         />

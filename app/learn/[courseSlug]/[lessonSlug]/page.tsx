@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Calendar, CheckCircle2, Clock, Lock, ArrowLeft, ShieldCheck, Sparkles, AlertCircle, RotateCcw } from "lucide-react";
+import { Calendar, CheckCircle2, Clock, Lock, ArrowLeft, ShieldCheck, Sparkles, AlertCircle, RotateCcw, MessageCircle } from "lucide-react";
 import { VideoPlayer } from "@/components/course/video-player";
 import { getCourseBySlug, formatISTDate, isLaunchDateInFutureIST } from "@/lib/course-data";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserIsAdmin } from "@/lib/supabase/profile";
@@ -47,6 +48,7 @@ export default async function LearnPage({
 
   if (isUpcomingLocked) {
     let isEnrolled = false;
+    let whatsappGroupLink: string | null = null;
     if (user && course.id) {
       const admin = createAdminClient();
       const { data: enrollment } = await admin
@@ -57,6 +59,18 @@ export default async function LearnPage({
         .eq("status", "active")
         .maybeSingle();
       isEnrolled = Boolean(enrollment);
+
+      if (isEnrolled) {
+        const { data: courseRow } = await admin
+          .from("lms_courses")
+          .select("*")
+          .eq("id", course.id)
+          .maybeSingle();
+        whatsappGroupLink = getCourseWhatsappLinkFallback(
+          course.id,
+          (courseRow as any)?.whatsapp_group_link ?? null
+        );
+      }
     }
 
     const formattedLaunch = formatISTDate(course.launchDate, true);
@@ -91,16 +105,29 @@ export default async function LearnPage({
 
           {/* Status for Pre-booked vs Unenrolled User */}
           {isEnrolled ? (
-            <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/30 p-4 text-left flex items-start gap-3">
-              <CheckCircle2 size={20} className="text-emerald-400 shrink-0 mt-0.5" />
-              <div>
-                <p className="text-xs font-black text-emerald-300">
-                  Pre-Booking Confirmed & Active
-                </p>
-                <p className="text-xs text-cream/80 mt-0.5">
-                  Your seat is reserved! On the launch date, your video access will unlock automatically with zero additional steps.
-                </p>
+            <div className="space-y-3">
+              <div className="rounded-2xl bg-emerald-500/15 border border-emerald-500/30 p-4 text-left flex items-start gap-3">
+                <CheckCircle2 size={20} className="text-emerald-400 shrink-0 mt-0.5" />
+                <div>
+                  <p className="text-xs font-black text-emerald-300">
+                    Pre-Booking Confirmed & Active
+                  </p>
+                  <p className="text-xs text-cream/80 mt-0.5">
+                    Your seat is reserved! On the launch date, your video access will unlock automatically with zero additional steps.
+                  </p>
+                </div>
               </div>
+
+              {whatsappGroupLink && (
+                <a
+                  href={whatsappGroupLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#25D366] hover:bg-[#1fb858] text-white px-6 py-3.5 text-sm font-black shadow-lg transition"
+                >
+                  <MessageCircle size={18} /> Join Batch WhatsApp Group
+                </a>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -286,5 +313,22 @@ export default async function LearnPage({
     }
   }
 
-  return <VideoPlayer course={course} lesson={lesson} isEnrolled={isEnrolled} />;
+  let courseWithWhatsapp = course;
+  if (isEnrolled && course.id) {
+    const admin = createAdminClient();
+    const { data: courseRow } = await admin
+      .from("lms_courses")
+      .select("*")
+      .eq("id", course.id)
+      .maybeSingle();
+    const waLink = getCourseWhatsappLinkFallback(
+      course.id,
+      (courseRow as any)?.whatsapp_group_link ?? null
+    );
+    if (waLink) {
+      courseWithWhatsapp = { ...course, whatsappGroupLink: waLink };
+    }
+  }
+
+  return <VideoPlayer course={courseWithWhatsapp} lesson={lesson} isEnrolled={isEnrolled} />;
 }

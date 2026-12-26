@@ -75,6 +75,7 @@ export type Course = {
   launchDate?: string | null;
   isUpcoming?: boolean;
   preBookCount?: number;
+  whatsappGroupLink?: string | null;
 };
 
 export type FreeClass = {

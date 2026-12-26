@@ -15,6 +15,7 @@ import {
   Video,
   AlertCircle,
   RotateCcw,
+  MessageCircle,
 } from "lucide-react";
 import type { Course } from "@/lib/types";
 import type { UserCourseProgress } from "@/app/actions/progress";
@@ -389,8 +390,18 @@ export function MyLearningView({
                 </div>
 
                 {/* Card Footer Button */}
-                <div className="p-5 pt-0 border-t border-forest/5 dark:border-white/5 mt-auto">
-                  <Link href={`/learn/${course.slug}/main-video`} className="block pt-3">
+                <div className="p-5 pt-0 border-t border-forest/5 dark:border-white/5 mt-auto space-y-2">
+                  {isEnrolled && course.whatsappGroupLink && (
+                    <a
+                      href={course.whatsappGroupLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-3 w-full flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white py-2.5 px-4 text-xs font-black transition shadow-sm"
+                    >
+                      <MessageCircle size={15} /> Join WhatsApp Group
+                    </a>
+                  )}
+                  <Link href={`/learn/${course.slug}/main-video`} className={`block ${isEnrolled && course.whatsappGroupLink ? "" : "pt-3"}`}>
                     <button className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-forest hover:bg-leaf text-white py-2.5 px-4 text-xs font-bold transition shadow-sm dark:bg-emerald-600 dark:hover:bg-emerald-500">
                       <PlayCircle size={15} /> Watch Lessons
                     </button>

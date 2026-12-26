@@ -19,6 +19,7 @@ import { getUserEnrolledCoursesWithProgress } from "@/app/actions/progress";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { claimPreEnrollments } from "@/lib/pre-enrollments";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import { formatCurrency, formatISTDate } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
@@ -62,6 +63,24 @@ export default async function DashboardPage() {
 
   const enrolledCourses = allEnrolledRows.filter((c) => !c.isExpired);
   const expiredCourses = allEnrolledRows.filter((c) => c.isExpired);
+
+  // Strictly fetch WhatsApp group links ONLY for active enrolled courses
+  const activeWhatsappLinks = new Map<string, string>();
+  if (enrolledCourses.length > 0) {
+    try {
+      const admin = createAdminClient();
+      const { data: rows } = await admin
+        .from("lms_courses")
+        .select("*")
+        .in("id", enrolledCourses.map((c) => c.courseId));
+      (rows ?? []).forEach((row: any) => {
+        const link = getCourseWhatsappLinkFallback(row.id, row.whatsapp_group_link ?? null);
+        if (link) activeWhatsappLinks.set(row.id, link);
+      });
+    } catch {
+      // ignore
+    }
+  }
 
   const totalCourses = enrolledCourses.length;
   const completedCourses = enrolledCourses.filter((c) => c.eligibleForCertificate).length;
@@ -550,14 +569,26 @@ export default async function DashboardPage() {
                     </div>
                   </div>
 
-                  <Link
-                    href={`/learn/${course.courseSlug}/main-video`}
-                    className="w-full sm:w-auto shrink-0"
-                  >
-                    <Button className="w-full sm:w-auto rounded-xl bg-forest text-white hover:bg-leaf dark:bg-emerald-600 dark:hover:bg-emerald-500 text-xs font-bold px-4 py-2 min-h-9 h-9 shadow-xs">
-                      <PlayCircle size={14} /> Open Lesson
-                    </Button>
-                  </Link>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                    {activeWhatsappLinks.get(course.courseId) && (
+                      <a
+                        href={activeWhatsappLinks.get(course.courseId)!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#25D366] hover:bg-[#1fb858] text-white text-xs font-black px-3.5 py-2 min-h-9 h-9 shadow-xs transition"
+                      >
+                        <MessageCircle size={14} /> WhatsApp
+                      </a>
+                    )}
+                    <Link
+                      href={`/learn/${course.courseSlug}/main-video`}
+                      className="w-full sm:w-auto shrink-0"
+                    >
+                      <Button className="w-full sm:w-auto rounded-xl bg-forest text-white hover:bg-leaf dark:bg-emerald-600 dark:hover:bg-emerald-500 text-xs font-bold px-4 py-2 min-h-9 h-9 shadow-xs">
+                        <PlayCircle size={14} /> Open Lesson
+                      </Button>
+                    </Link>
+                  </div>
                 </div>
               ))}
             </div>

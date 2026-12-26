@@ -4,6 +4,7 @@ import { getUserEnrolledCoursesWithProgress } from "@/app/actions/progress";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { claimPreEnrollments } from "@/lib/pre-enrollments";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 
 export default async function MyCoursesPage() {
   const supabase = await createClient();
@@ -39,6 +40,27 @@ export default async function MyCoursesPage() {
 
   const enrolledIdSet = new Set(enrolledIds);
 
+  // Strictly fetch WhatsApp group links ONLY for courses the user is actively enrolled in
+  const whatsappLinkMap = new Map<string, string>();
+  if (enrolledIds.length > 0) {
+    try {
+      const admin = createAdminClient();
+      const { data: enrolledRows } = await admin
+        .from("lms_courses")
+        .select("*")
+        .in("id", enrolledIds);
+      (enrolledRows ?? []).forEach((row: any) => {
+        const link = getCourseWhatsappLinkFallback(
+          row.id,
+          row.whatsapp_group_link ?? null
+        );
+        if (link) whatsappLinkMap.set(row.id, link);
+      });
+    } catch {
+      // ignore
+    }
+  }
+
   const enrolledCourses = allCourses
     .filter(
       (course) =>
@@ -51,6 +73,7 @@ export default async function MyCoursesPage() {
       ...course,
       isEnrolled: true,
       isPremium: true,
+      whatsappGroupLink: course.id ? whatsappLinkMap.get(course.id) ?? null : null,
     }));
 
   const expiredCourses = allCourses

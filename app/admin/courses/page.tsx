@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { AdminCoursesTable } from "@/components/admin/admin-table";
 import { AddCourseModal } from "@/components/admin/course-create-form";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,7 @@ export type AdminCourse = {
   bunny_video_id?: string | null;
   availability_status?: "available" | "upcoming" | string | null;
   launch_date?: string | null;
+  whatsapp_group_link?: string | null;
 };
 
 export default async function AdminCoursesPage() {
@@ -43,6 +45,7 @@ export default async function AdminCoursesPage() {
   const courses = (data ?? []).map((row: any) => ({
     ...row,
     bunny_video_id: row.lms_modules?.[0]?.lms_lessons?.[0]?.lms_videos?.[0]?.bunny_video_id ?? null,
+    whatsapp_group_link: getCourseWhatsappLinkFallback(row.id, row.whatsapp_group_link ?? null),
   })) as AdminCourse[];
 
   return (

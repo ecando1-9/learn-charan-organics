@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
   CheckCircle2, Image as ImageIcon, IndianRupee,
-  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar
+  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar, MessageCircle
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
@@ -14,6 +14,8 @@ import { parsePdfResources, CoursePdfResource } from "@/lib/course-pdfs";
 import { uploadImageAction } from "@/app/actions/cloudinary";
 import { formatISTDate } from "@/lib/course-data";
 import { shiftCourseOrderConflict } from "@/app/actions/courses";
+import { saveCourseWhatsappLink } from "@/app/actions/course-whatsapp";
+import { isValidWhatsappGroupLinkInput } from "@/lib/course-whatsapp";
 
 export type PdfMaterialItem = {
   id: string;
@@ -96,6 +98,7 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
     defaultUpcoming ? "upcoming" : "available"
   );
   const [launchDate, setLaunchDate] = useState("");
+  const [whatsappGroupLink, setWhatsappGroupLink] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -104,7 +107,7 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
     setIsFree(false); setPrice("199"); setPrice1Year(""); setVariants(DEFAULT_VARIANTS); setPublished(true);
     setThumbnailUrl(""); setDescription(""); setSortOrder("1");
     setAvailabilityStatus(defaultUpcoming ? "upcoming" : "available");
-    setLaunchDate(""); setMessage(null);
+    setLaunchDate(""); setWhatsappGroupLink(""); setMessage(null);
   }
   function close() { setOpen(false); reset(); }
 
@@ -122,6 +125,16 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
 
     if (availabilityStatus === "upcoming" && !launchDate) {
       setMessage({ type: "error", text: "Please set a course launch date for upcoming courses." });
+      return;
+    }
+
+    if (!isFree && !whatsappGroupLink.trim()) {
+      setMessage({ type: "error", text: "WhatsApp Group Invite Link is mandatory for all paid courses." });
+      return;
+    }
+
+    if (whatsappGroupLink.trim() && !isValidWhatsappGroupLinkInput(whatsappGroupLink)) {
+      setMessage({ type: "error", text: "Please enter a valid WhatsApp invite link (e.g. https://chat.whatsapp.com/...)." });
       return;
     }
 
@@ -176,10 +189,12 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       sort_order: targetOrder,
       availability_status: availabilityStatus,
       launch_date: launchDate ? new Date(launchDate).toISOString() : null,
+      whatsapp_group_link: whatsappGroupLink.trim() || null,
     };
 
     let course: any = null;
     let courseErr: any = null;
+    let whatsappFallbackNeeded = false;
 
     // Try upsert with all modern columns, with defensive rollbacks if schema is transitioning
     let res = await supabase
@@ -187,6 +202,16 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       .upsert({ ...basePayload, is_free: isFree }, { onConflict: "slug" })
       .select("id")
       .single();
+
+    if (res.error && res.error.message.includes("whatsapp_group_link")) {
+      delete basePayload.whatsapp_group_link;
+      whatsappFallbackNeeded = true;
+      res = await supabase
+        .from("lms_courses")
+        .upsert({ ...basePayload, is_free: isFree }, { onConflict: "slug" })
+        .select("id")
+        .single();
+    }
 
     if (res.error && (res.error.message.includes("availability_status") || res.error.message.includes("launch_date"))) {
       delete basePayload.availability_status;
@@ -243,6 +268,10 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       setMessage({ type: "error", text: courseErr?.message || "Failed to create course." });
       setLoading(false);
       return;
+    }
+
+    if (whatsappFallbackNeeded && whatsappGroupLink.trim()) {
+      await saveCourseWhatsappLink(course.id, whatsappGroupLink.trim());
     }
 
     // Create module and lesson container
@@ -320,7 +349,7 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
           fields={{
             title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
             price, price1Year, variants, published, thumbnailUrl, description,
-            sortOrder, availabilityStatus, launchDate,
+            sortOrder, availabilityStatus, launchDate, whatsappGroupLink,
           }}
           setters={{
             setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
@@ -331,11 +360,12 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
             },
             setPrice, setPrice1Year, setVariants,
             setPublished, setThumbnailUrl, setDescription, setSortOrder,
-            setAvailabilityStatus, setLaunchDate,
+            setAvailabilityStatus, setLaunchDate, setWhatsappGroupLink,
           }}
           loading={loading}
           message={message}
           submitLabel={availabilityStatus === "upcoming" ? "Create Upcoming Course" : "Add Course"}
+          requireWhatsappLink={!isFree}
           onClose={close}
           onSubmit={handleSubmit}
         />
@@ -382,6 +412,7 @@ export type EditableCourse = {
   sortOrder: number;
   availabilityStatus?: "available" | "upcoming";
   launchDate?: string | null;
+  whatsappGroupLink?: string | null;
 };
 
 export function EditCourseModal({ course, onDone }: { course: EditableCourse; onDone: () => void }) {
@@ -409,6 +440,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
   const [launchDate, setLaunchDate] = useState(
     course.launchDate ? new Date(course.launchDate).toISOString().slice(0, 16) : ""
   );
+  const [whatsappGroupLink, setWhatsappGroupLink] = useState(course.whatsappGroupLink || "");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -430,6 +462,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     setSortOrder(String(course.sortOrder ?? 1));
     setAvailabilityStatus(course.availabilityStatus || "available");
     setLaunchDate(course.launchDate ? new Date(course.launchDate).toISOString().slice(0, 16) : "");
+    setWhatsappGroupLink(course.whatsappGroupLink || "");
     setMessage(null);
     setOpen(true);
   }, [course]);
@@ -449,6 +482,11 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
 
     if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId) {
       setMessage({ type: "error", text: "A video (YouTube link or Bunny Video ID) is required for available courses." });
+      return;
+    }
+
+    if (whatsappGroupLink.trim() && !isValidWhatsappGroupLinkInput(whatsappGroupLink)) {
+      setMessage({ type: "error", text: "Please enter a valid WhatsApp invite link (e.g. https://chat.whatsapp.com/...)." });
       return;
     }
 
@@ -490,9 +528,17 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       sort_order: targetOrder,
       availability_status: availabilityStatus,
       launch_date: launchDate ? new Date(launchDate).toISOString() : null,
+      whatsapp_group_link: whatsappGroupLink.trim() || null,
     };
 
+    let whatsappFallbackNeeded = false;
     let res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
+
+    if (res.error && res.error.message.includes("whatsapp_group_link")) {
+      delete baseUpdate.whatsapp_group_link;
+      whatsappFallbackNeeded = true;
+      res = await supabase.from("lms_courses").update(baseUpdate).eq("id", course.id);
+    }
 
     if (res.error && (res.error.message.includes("availability_status") || res.error.message.includes("launch_date"))) {
       delete baseUpdate.availability_status;
@@ -519,6 +565,10 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       setMessage({ type: "error", text: res.error.message });
       setLoading(false);
       return;
+    }
+
+    if (whatsappFallbackNeeded) {
+      await saveCourseWhatsappLink(course.id, whatsappGroupLink.trim() || null);
     }
 
     // Update lesson and video
@@ -641,7 +691,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       fields={{
         title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
         price, price1Year, variants, published, thumbnailUrl, description,
-        sortOrder, availabilityStatus, launchDate,
+        sortOrder, availabilityStatus, launchDate, whatsappGroupLink,
       }}
       setters={{
         setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
@@ -652,7 +702,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
         },
         setPrice, setPrice1Year, setVariants,
         setPublished, setThumbnailUrl, setDescription, setSortOrder,
-        setAvailabilityStatus, setLaunchDate,
+        setAvailabilityStatus, setLaunchDate, setWhatsappGroupLink,
       }}
       loading={loading}
       message={message}
@@ -688,10 +738,11 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
 
 /* ─────────────────── shared modal shell ─────────────────── */
 function CourseModal({
-  title, subtitle, fields, setters, loading, message, submitLabel, onClose, onSubmit, extraFooter,
+  title, subtitle, fields, setters, loading, message, submitLabel, requireWhatsappLink = false, onClose, onSubmit, extraFooter,
 }: {
   title: string;
   subtitle: string;
+  requireWhatsappLink?: boolean;
   fields: {
     title: string; youtubeUrl: string; bunnyVideoId: string; pdfUrl: string;
     pdfMaterials: PdfMaterialItem[];
@@ -699,6 +750,7 @@ function CourseModal({
     description: string; sortOrder: string;
     availabilityStatus: "available" | "upcoming";
     launchDate: string;
+    whatsappGroupLink: string;
   };
   setters: {
     setTitle: (v: string) => void;
@@ -716,6 +768,7 @@ function CourseModal({
     setSortOrder: (v: string) => void;
     setAvailabilityStatus: (v: "available" | "upcoming") => void;
     setLaunchDate: (v: string) => void;
+    setWhatsappGroupLink: (v: string) => void;
   };
   loading: boolean;
   message: { type: "success" | "error"; text: string } | null;
@@ -973,6 +1026,40 @@ function CourseModal({
                 </p>
               </div>
             )}
+
+            {/* WhatsApp Group Link (Mandatory for Paid Courses — Shown to students ONLY after paying) */}
+            <div className="pt-3 border-t border-forest/10 dark:border-white/10 space-y-1.5">
+              <label className="flex items-center gap-1.5 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+                <MessageCircle size={14} className="text-[#25D366]" />
+                <span>
+                  WhatsApp Group Invite Link {requireWhatsappLink ? "*" : "(Optional)"}
+                </span>
+              </label>
+              <div className={wrapCls}>
+                <MessageCircle size={16} className="shrink-0 text-[#25D366]" />
+                <input
+                  type="url"
+                  required={requireWhatsappLink}
+                  value={fields.whatsappGroupLink}
+                  onChange={(e) => setters.setWhatsappGroupLink(e.target.value)}
+                  placeholder="https://chat.whatsapp.com/..."
+                  className={inputCls}
+                />
+                {fields.whatsappGroupLink && (
+                  <button
+                    type="button"
+                    onClick={() => setters.setWhatsappGroupLink("")}
+                    className="text-ink/40 hover:text-red-500 cursor-pointer"
+                    title="Clear link"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                🔒 Required for paid courses. Automatically sent to every enrolled student on the payment success screen, in My Courses, by Email, and in the Telugu WhatsApp confirmation message.
+              </p>
+            </div>
           </div>
 
           <Field label="Course Name *">

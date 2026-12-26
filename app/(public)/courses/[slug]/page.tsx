@@ -21,6 +21,7 @@ import { CoursePdfActions } from "@/components/course/protected-pdf-viewer";
 import { getUserSavedPdfEntries } from "@/lib/saved-pdfs";
 import { makeSavedPdfKey } from "@/lib/saved-pdfs-keys";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
+import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   // Fetch the raw course to get price_inr reliably
   const { data: dbCourse } = await supabase
     .from("lms_courses")
-    .select("id, price_inr")
+    .select("*")
     .eq("slug", slug)
     .single();
 
@@ -82,17 +83,24 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
     }
 
     if (!isEnrolled && !isFree) {
-      // Use admin client to reliably check pending requests without RLS restrictions
+      // Use admin client to reliably check ONLY legacy manual pending requests (never block abandoned Cashfree orders!)
       const { data: reqs } = await admin
         .from("lms_enrollment_requests")
-        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at")
+        .select("id, course_ids, course_title, selected_all, utr_number, amount_inr, requested_at, upi_id, payment_gateway")
         .eq("user_id", user.id)
         .eq("status", "pending")
         .order("requested_at", { ascending: false });
 
-      if (reqs && reqs.length > 0) {
+      const manualPendingReqs = (reqs || []).filter((r: any) => {
+        const isCashfree =
+          r.payment_gateway === "cashfree" ||
+          (typeof r.upi_id === "string" && r.upi_id.toLowerCase().includes("cashfree"));
+        return !isCashfree;
+      });
+
+      if (manualPendingReqs.length > 0) {
         const minReqTime = isExpired && expiredAt ? new Date(expiredAt).getTime() : 0;
-        matchingRequest = reqs.find(
+        matchingRequest = manualPendingReqs.find(
           (r: any) =>
             (!minReqTime || new Date(r.requested_at).getTime() >= minReqTime) &&
             (r.selected_all ||
@@ -106,6 +114,11 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
 
   const isUpcomingLocked = Boolean(course.isUpcoming && isLaunchDateInFutureIST(course.launchDate) && !isAdmin);
   const hasAccess = (isEnrolled && !isUpcomingLocked) || isFree || isAdmin;
+  // Strictly expose WhatsApp group link ONLY to enrolled students (or admins)
+  const privateWhatsappGroupLink =
+    (isEnrolled || isAdmin) && dbCourse
+      ? getCourseWhatsappLinkFallback(dbCourse.id, (dbCourse as any).whatsapp_group_link ?? null)
+      : null;
   const pdfResources = (course.pdfResources && course.pdfResources.length > 0)
     ? course.pdfResources
     : (course.pdfUrl ? [{ id: "pdf_primary", title: `${course.title} Formulation Handbook`, url: course.pdfUrl }] : []);
@@ -306,6 +319,18 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                       )}
                     </Button>
                   </Link>
+
+                  {privateWhatsappGroupLink && (
+                    <a
+                      href={privateWhatsappGroupLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] hover:bg-[#1fb858] text-white px-5 py-3 text-sm font-black shadow-md transition active:scale-[0.98]"
+                    >
+                      <MessageCircle size={18} />
+                      <span>Join WhatsApp Group</span>
+                    </a>
+                  )}
                 </div>
               )}
 
