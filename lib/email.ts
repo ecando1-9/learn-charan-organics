@@ -9,6 +9,7 @@ export interface CourseUnlockedItem {
   thumbnail_url?: string | null;
   duration?: string;
   planName?: string;
+  expiresAt?: string | null;
   whatsappGroupLink?: string | null;
   isUpcoming?: boolean;
   launchDate?: string | null;
@@ -17,10 +18,12 @@ export interface CourseUnlockedItem {
 export interface EnrollmentApprovalEmailParams {
   studentEmail: string;
   studentName: string;
+  studentPhone?: string | null;
   courses: CourseUnlockedItem[];
   totalAmount: number;
   utrNumber?: string | null;
   requestId?: string;
+  paymentId?: string | null;
   appUrl?: string;
   requestedCourseTitles?: string | null;
   paymentGatewayLabel?: string;
@@ -52,10 +55,12 @@ export function getEmailFromAddress(): string {
 export async function sendEnrollmentApprovalEmail({
   studentEmail,
   studentName,
+  studentPhone,
   courses,
   totalAmount,
   utrNumber,
   requestId,
+  paymentId,
   appUrl = process.env.NEXT_PUBLIC_APP_URL || (process.env.NODE_ENV === "development" ? "http://localhost:3000" : "https://learn.charanorganics.com"),
   requestedCourseTitles,
   paymentGatewayLabel,
@@ -74,14 +79,28 @@ export async function sendEnrollmentApprovalEmail({
     const resend = new Resend(apiKey);
     const fromSender = getEmailFromAddress();
 
-    const invoiceRef = requestId
-      ? `COA-ENR-${requestId.slice(0, 8).toUpperCase()}`
+    // Use the FULL Cashfree order ID (e.g. COA_MY4GYCSC_2FEB624E) so every receipt reference is 100% unique!
+    const cleanReqId = requestId?.trim() || "";
+    const invoiceRef = cleanReqId
+      ? cleanReqId.toUpperCase().startsWith("COA_")
+        ? cleanReqId.toUpperCase()
+        : `COA-ENR-${cleanReqId.slice(0, 12).toUpperCase()}`
       : `COA-ENR-${Date.now().toString(36).toUpperCase()}`;
 
+    const isCashfreeGateway = Boolean(
+      paymentGatewayLabel && paymentGatewayLabel.toLowerCase().includes("cashfree")
+    );
+
     const issueDate = new Date().toLocaleDateString("en-IN", {
+      timeZone: "Asia/Kolkata",
       day: "numeric",
       month: "long",
       year: "numeric",
+    });
+    const issueTime = new Date().toLocaleTimeString("en-IN", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
     });
 
     const studentConsoleLink = `${appUrl}/dashboard`;
@@ -93,33 +112,47 @@ export async function sendEnrollmentApprovalEmail({
     const whatsappBannerHtml =
       whatsappCourses.length > 0
         ? `
-              <!-- Official Batch WhatsApp Group Invite Box -->
-              <div style="background-color: #ecfdf5; border: 2px solid #008069; border-radius: 18px; padding: 20px 22px; margin-bottom: 26px;">
-                <div style="color: #065f46; font-weight: 900; font-size: 13px; text-transform: uppercase; letter-spacing: 0.7px; margin-bottom: 8px;">
-                  &#128172; Join Your Batch WhatsApp Group
-                </div>
-                <p style="color: #047857; font-size: 13px; line-height: 1.55; margin: 0 0 14px 0;">
-                  You now have private access to the official WhatsApp group for updates, launch alerts, and faculty support:
-                </p>
-                ${whatsappCourses
-                  .map(
-                    (c) => `
-                  <div style="margin-bottom: 10px;">
-                    <div style="font-size: 13px; font-weight: 800; color: #0b291b; margin-bottom: 6px;">${escapeHtml(c.title)}</div>
-                    <a href="${escapeHtml(c.whatsappGroupLink!)}" target="_blank" rel="noopener noreferrer" style="background-color: #008069; color: #ffffff; text-decoration: none; font-size: 13px; font-weight: 600; padding: 11px 22px; border-radius: 50px; display: inline-block;">
-                      Join WhatsApp Group &rarr;
-                    </a>
-                    <div style="font-size: 11px; color: #4b5563; margin-top: 4px; word-break: break-all;">
-                      Link: <a href="${escapeHtml(c.whatsappGroupLink!)}" style="color: #166534;">${escapeHtml(c.whatsappGroupLink!)}</a>
+              <!-- Official Batch WhatsApp Group Invite Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f0fdf8; border: 1px solid #86d4b8; border-left: 4px solid #008069; border-radius: 12px; margin-bottom: 24px;">
+                <tr>
+                  <td style="padding: 18px 20px;">
+                    <div style="color: #008069; font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px;">
+                      Official Batch Community
                     </div>
-                  </div>`
-                  )
-                  .join("")}
-              </div>
+                    <div style="color: #0b291b; font-size: 15px; font-weight: 800; margin-bottom: 4px;">
+                      Join Your Course WhatsApp Group
+                    </div>
+                    <p style="color: #4b5563; font-size: 12px; line-height: 1.55; margin: 0 0 12px 0;">
+                      Get batch announcements, live session reminders, launch alerts, and faculty support directly on WhatsApp.
+                    </p>
+                    ${whatsappCourses
+                      .map(
+                        (c) => `
+                      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border: 1px solid #d1e9df; border-radius: 10px; margin-bottom: 8px;">
+                        <tr>
+                          <td class="stack-col" style="padding: 12px 14px; vertical-align: middle;">
+                            <div style="font-size: 13px; font-weight: 700; color: #0b291b; line-height: 1.3;">${escapeHtml(c.title)}</div>
+                            ${c.planName ? `<div style="font-size: 11px; color: #008069; font-weight: 600; margin-top: 2px;">${escapeHtml(c.planName)}</div>` : ""}
+                            <div style="font-size: 11px; color: #6b7280; margin-top: 4px; word-break: break-all;">
+                              <a href="${escapeHtml(c.whatsappGroupLink!)}" target="_blank" rel="noopener noreferrer" style="color: #008069; text-decoration: underline;">${escapeHtml(c.whatsappGroupLink!)}</a>
+                            </div>
+                          </td>
+                          <td class="stack-col stack-btn" width="190" align="right" style="padding: 12px 14px; vertical-align: middle;">
+                            <a href="${escapeHtml(c.whatsappGroupLink!)}" target="_blank" rel="noopener noreferrer" style="background-color: #008069; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 600; line-height: 1; padding: 11px 18px; border-radius: 8px; display: inline-block; white-space: nowrap;">
+                              Join WhatsApp Group &rarr;
+                            </a>
+                          </td>
+                        </tr>
+                      </table>`
+                      )
+                      .join("")}
+                  </td>
+                </tr>
+              </table>
         `
         : "";
 
-    // Corporate Course Cards HTML with Direct Action Buttons
+    // Corporate Course Cards HTML — aligned metadata grid + clean button footer
     const coursesListHtml = courses
       .map((c, index) => {
         const directCourseUrl = `${appUrl}/learn/${c.slug || c.id}/main-video`;
@@ -127,52 +160,100 @@ export async function sendEnrollmentApprovalEmail({
         const thumbnailSrc =
           c.thumbnail_url ||
           "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+        const launchFormatted = c.launchDate
+          ? new Date(c.launchDate).toLocaleDateString("en-IN", {
+              timeZone: "Asia/Kolkata",
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : null;
+        const expiryFormatted = c.expiresAt
+          ? new Date(c.expiresAt).toLocaleDateString("en-IN", {
+              timeZone: "Asia/Kolkata",
+              day: "numeric",
+              month: "short",
+              year: "numeric",
+            })
+          : null;
 
         return `
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border: 1px solid #dbe7df; border-radius: 18px; margin-bottom: 18px; box-shadow: 0 4px 12px rgba(0,0,0,0.03);">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border: 1px solid #d7e5dc; border-radius: 14px; margin-bottom: 16px; overflow: hidden;">
           <tr>
-            <td style="padding: 22px;">
-              <table width="100%" cellspacing="0" cellpadding="0">
+            <td style="padding: 18px 20px 14px 20px;">
+              <!-- Card Header: Thumbnail + Title + Price -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <!-- Thumbnail -->
-                  <td width="76" style="vertical-align: top; padding-right: 18px;">
-                    <img src="${escapeHtml(thumbnailSrc)}" alt="${escapeHtml(c.title)}" width="76" height="76" style="width: 76px; height: 76px; object-fit: cover; border-radius: 16px; display: block; border: 1px solid #dce8dd;" />
+                  <td width="68" style="vertical-align: top; padding-right: 14px;">
+                    <img src="${escapeHtml(thumbnailSrc)}" alt="${escapeHtml(c.title)}" width="68" height="68" style="width: 68px; height: 68px; object-fit: cover; border-radius: 10px; display: block; border: 1px solid #dce8dd;" />
                   </td>
-
-                  <!-- Details -->
                   <td style="vertical-align: top;">
-                    <div style="margin-bottom: 5px;">
-                      <span style="display: inline-block; background-color: #ecfdf5; color: #065f46; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; padding: 3px 9px; border-radius: 20px; border: 1px solid #a7f3d0;">
-                        Course #${index + 1} &bull; Verified Active License
+                    <div style="margin-bottom: 4px;">
+                      <span style="display: inline-block; background-color: #ecfdf5; color: #065f46; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; padding: 2px 8px; border-radius: 4px; border: 1px solid #a7f3d0;">
+                        Course ${index + 1} &bull; Active License
                       </span>
                     </div>
-                    <h3 style="margin: 0 0 6px 0; color: #0b291b; font-size: 17px; font-weight: 800; line-height: 1.3;">
+                    <h3 style="margin: 0; color: #0b291b; font-size: 16px; font-weight: 800; line-height: 1.3;">
                       ${escapeHtml(c.title)}
                     </h3>
-                    <div style="font-size: 12px; color: #4b5563; line-height: 1.6; margin-bottom: 14px;">
-                      &bull; 🎬 <strong>Video Masterclass:</strong> Ultra-HD laboratory formulation procedures<br>
-                      &bull; 📄 <strong>Formulation Manual:</strong> Printable PDF batch recipe sheets &amp; safety checklists<br>
-                      &bull; 🎓 <strong>Accredited Certificate:</strong> Verifiable digital certificate of completion
+                    <p style="margin: 5px 0 0 0; font-size: 12px; color: #6b7280; line-height: 1.4;">
+                      HD Video Masterclass &bull; Printable PDF Guides &bull; Completion Certificate
+                    </p>
+                  </td>
+                  <td width="82" align="right" style="vertical-align: top; padding-left: 10px;">
+                    <div style="background-color: #f3f8f5; border: 1px solid #dce8dd; border-radius: 8px; padding: 6px 10px; text-align: right; display: inline-block;">
+                      <div style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 700;">Paid</div>
+                      <div style="font-size: 15px; font-weight: 800; color: #0b291b; white-space: nowrap;">
+                        ${c.price !== undefined && c.price !== null ? `&#8377;${Number(c.price).toLocaleString("en-IN")}` : "Active"}
+                      </div>
                     </div>
+                  </td>
+                </tr>
+              </table>
 
-                    <!-- Direct Launch CTA Buttons -->
-                    <table cellspacing="0" cellpadding="0">
+              <!-- Metadata Bar -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top: 14px; background-color: #f8faf8; border: 1px solid #e6eee9; border-radius: 8px;">
+                <tr>
+                  <td width="50%" style="padding: 9px 12px; border-right: 1px solid #e6eee9; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 700;">Access Plan</div>
+                    <div style="font-size: 12px; font-weight: 700; color: #0b291b; margin-top: 2px;">${escapeHtml(c.planName || "Standard Access")}</div>
+                  </td>
+                  <td width="50%" style="padding: 9px 12px; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 700;">
+                      ${c.isUpcoming && launchFormatted ? "Official Launch" : "Valid Until"}
+                    </div>
+                    <div style="font-size: 12px; font-weight: 700; color: ${c.isUpcoming && launchFormatted ? "#b45309" : "#065f46"}; margin-top: 2px;">
+                      ${c.isUpcoming && launchFormatted ? `${escapeHtml(launchFormatted)} IST` : expiryFormatted ? escapeHtml(expiryFormatted) : "Active"}
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Card Action Button Footer -->
+          <tr>
+            <td style="background-color: #fbfdfb; border-top: 1px solid #e8f0eb; padding: 12px 20px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td class="stack-col" style="vertical-align: middle;">
+                    <table role="presentation" cellspacing="0" cellpadding="0" style="display: inline-table;">
                       <tr>
-                        <td style="border-radius: 50px; background-color: #166534;">
-                          <a href="${directCourseUrl}" target="_blank" rel="noopener noreferrer" style="padding: 12px 24px; border-radius: 50px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 13px; color: #ffffff; font-weight: 800; text-decoration: none; display: inline-block; letter-spacing: 0.3px;">
-                            ${c.isUpcoming ? "View Course Details &rarr;" : "&#9654; Launch Course Player &rarr;"}
+                        <td style="padding-right: 8px; padding-bottom: 4px;">
+                          <a href="${directCourseUrl}" target="_blank" rel="noopener noreferrer" style="background-color: #12382a; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 600; line-height: 1; padding: 10px 16px; border-radius: 8px; display: inline-block; white-space: nowrap;">
+                            ${c.isUpcoming ? "View Course Details &rarr;" : "&#9654; Launch Course &rarr;"}
                           </a>
                         </td>
-                        ${c.whatsappGroupLink ? `<td style="padding-left: 10px;"><a href="${escapeHtml(c.whatsappGroupLink)}" target="_blank" rel="noopener noreferrer" style="padding: 12px 20px; border-radius: 50px; background-color: #008069; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 12px; color: #ffffff; font-weight: 600; text-decoration: none; display: inline-block;">Join WhatsApp Group &rarr;</a></td>` : `<td style="padding-left: 14px;"><a href="${overviewCourseUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 12px; color: #166534; font-weight: 700; text-decoration: underline;">View Curriculum &amp; Notes &rarr;</a></td>`}
+                        ${c.whatsappGroupLink ? `<td style="padding-right: 8px; padding-bottom: 4px;"><a href="${escapeHtml(c.whatsappGroupLink)}" target="_blank" rel="noopener noreferrer" style="background-color: #008069; color: #ffffff; text-decoration: none; font-size: 12px; font-weight: 600; line-height: 1; padding: 10px 16px; border-radius: 8px; display: inline-block; white-space: nowrap;">Join WhatsApp &rarr;</a></td>` : ""}
                       </tr>
                     </table>
                   </td>
-
-                  <!-- Price / Value -->
-                  <td width="90" style="vertical-align: top; text-align: right; padding-left: 10px;">
-                    <span style="font-size: 15px; font-weight: 900; color: #166534;">
-                      ${c.price ? `&#8377;${c.price.toLocaleString("en-IN")}` : "Full Access"}
-                    </span>
+                  <td class="stack-col" align="right" style="vertical-align: middle; white-space: nowrap;">
+                    <a href="${overviewCourseUrl}" target="_blank" rel="noopener noreferrer" style="font-size: 12px; color: #166534; font-weight: 600; text-decoration: underline;">
+                      Curriculum &amp; Notes &rarr;
+                    </a>
                   </td>
                 </tr>
               </table>
@@ -189,122 +270,187 @@ export async function sendEnrollmentApprovalEmail({
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Official Admission & Course License - Charan Organics Academy</title>
+  <title>Official Admission &amp; Course License - Charan Organics Academy</title>
+  <style>
+    @media only screen and (max-width: 600px) {
+      .email-container { width: 100% !important; border-radius: 14px !important; }
+      .email-pad { padding-left: 18px !important; padding-right: 18px !important; }
+      .stack-col { display: block !important; width: 100% !important; text-align: left !important; padding-left: 0 !important; padding-right: 0 !important; }
+      .stack-btn { padding-top: 0 !important; }
+      .grid-half { display: block !important; width: 100% !important; border-right: none !important; }
+      .quick-tile { display: inline-block !important; width: 48% !important; margin-bottom: 8px !important; box-sizing: border-box !important; }
+    }
+  </style>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f5f8f5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f5f8f5; padding: 32px 16px;">
+<body style="margin: 0; padding: 0; background-color: #eef2ef; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1f2937; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #eef2ef; padding: 28px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="100%" max-width="640" style="max-width: 640px; background-color: #ffffff; border-radius: 26px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,0.07); border: 1px solid #e2ebe0;">
-          
+        <table role="presentation" width="640" class="email-container" style="width: 100%; max-width: 640px; background-color: #ffffff; border-radius: 18px; overflow: hidden; box-shadow: 0 10px 30px rgba(11, 41, 27, 0.08); border: 1px solid #d7e5dc;">
+
           <!-- Corporate Header Banner -->
           <tr>
-            <td style="background-color: #0b291b; padding: 38px 32px 32px 32px; text-align: center; border-bottom: 3px solid #10b981;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Logo" width="76" height="76" style="display: block; margin: 0 auto 14px auto; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
-              <h1 style="color: #ffffff; margin: 0; font-size: 25px; font-weight: 900; letter-spacing: -0.5px;">Charan Organics Academy</h1>
-              <p style="color: #a7f3d0; margin: 6px 0 0 0; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.4px;">Official Admission Confirmation &amp; Course License</p>
+            <td style="background-color: #0b291b; padding: 32px 28px 26px 28px; text-align: center; border-bottom: 3px solid #10b981;">
+              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Academy" width="64" height="64" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.22); background-color: #ffffff;" />
+              <h1 style="color: #ffffff; margin: 0; font-size: 23px; font-weight: 800; letter-spacing: -0.3px;">Charan Organics Academy</h1>
+              <p style="color: #a7f3d0; margin: 5px 0 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.6px;">Official Admission Confirmation &amp; Course License</p>
             </td>
           </tr>
 
           <!-- Document Sub-Header Bar -->
           <tr>
-            <td style="background-color: #071f14; padding: 11px 32px; color: #d1fae5; font-size: 11px; font-weight: 600;">
-              <table width="100%" cellspacing="0" cellpadding="0">
+            <td class="email-pad" style="background-color: #071f14; padding: 10px 28px; font-size: 11px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td style="color: #9cd6ba;">Admission Ref: <span style="color: #ffffff; font-family: monospace; font-weight: 700;">${invoiceRef}</span></td>
-                  <td style="text-align: right; color: #9cd6ba;">Issued: <span style="color: #ffffff; font-weight: 700;">${issueDate}</span></td>
+                  <td class="stack-col" style="color: #9cd6ba; font-weight: 600;">
+                    Order Ref: <span style="color: #ffffff; font-family: 'Courier New', monospace; font-weight: 700;">${escapeHtml(invoiceRef)}</span>
+                  </td>
+                  <td class="stack-col" align="right" style="color: #9cd6ba; font-weight: 600;">
+                    Issued: <span style="color: #ffffff; font-weight: 700;">${issueDate}, ${issueTime} IST</span>
+                  </td>
                 </tr>
               </table>
             </td>
           </tr>
 
-          <!-- Body Content -->
+          <!-- Main Body -->
           <tr>
-            <td style="padding: 34px 32px 22px 32px;">
-              
-              <!-- Verification Success Banner -->
-              <div style="background-color: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 16px; padding: 16px 20px; margin-bottom: 26px;">
-                <table width="100%" cellspacing="0" cellpadding="0">
-                  <tr>
-                    <td width="36" style="vertical-align: top; font-size: 26px;">
-                      ✅
-                    </td>
-                    <td style="vertical-align: top; padding-left: 10px;">
-                      <div style="color: #065f46; font-weight: 900; font-size: 15px;">Payment Verified &amp; Course Access Unlocked</div>
-                      <div style="color: #047857; font-size: 12px; margin-top: 3px; line-height: 1.5;">
-                        Your payment has been successfully approved by the admissions desk. Full video masterclasses, downloadable formulation notes, and certificates are now active on your student profile.
-                      </div>
-                    </td>
-                  </tr>
-                </table>
-              </div>
+            <td class="email-pad" style="padding: 28px 28px 20px 28px;">
+
+              <!-- Verification Confirmation Strip -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ecfdf5; border: 1px solid #a7f3d0; border-left: 4px solid #059669; border-radius: 10px; margin-bottom: 24px;">
+                <tr>
+                  <td width="44" align="center" style="padding: 14px 0 14px 14px; vertical-align: middle;">
+                    <div style="width: 28px; height: 28px; line-height: 28px; border-radius: 50%; background-color: #059669; color: #ffffff; font-size: 15px; font-weight: 800; text-align: center;">&#10003;</div>
+                  </td>
+                  <td style="padding: 14px 16px 14px 10px; vertical-align: middle;">
+                    <div style="color: #065f46; font-weight: 800; font-size: 14px;">Payment Verified &amp; Course Access Unlocked</div>
+                    <div style="color: #047857; font-size: 12px; margin-top: 2px; line-height: 1.5;">
+                      ${isCashfreeGateway ? "Instantly verified by Cashfree Payment Gateway." : "Verified by the admissions desk."} Your videos, formulation PDFs, and certificate tracking are now active.
+                    </div>
+                  </td>
+                </tr>
+              </table>
 
               <!-- Student Greeting -->
-              <h2 style="color: #0b291b; margin: 0 0 10px 0; font-size: 21px; font-weight: 800;">
+              <h2 style="color: #0b291b; margin: 0 0 8px 0; font-size: 20px; font-weight: 800;">
                 Dear ${escapeHtml(studentName || "Learner")},
               </h2>
-              <p style="color: #4b5563; font-size: 14px; line-height: 1.65; margin: 0 0 24px 0;">
-                Welcome to <strong>Charan Organics Academy</strong>! We are thrilled to confirm that your enrollment has been officially accepted. You now hold certified student privileges with unrestricted access to your masterclasses, downloadable formula recipe sheets, and private peer community.
+              <p style="color: #4b5563; font-size: 14px; line-height: 1.65; margin: 0 0 22px 0;">
+                Welcome to <strong>Charan Organics Academy</strong>! Your enrollment has been officially confirmed. Below is your payment receipt, course license details, and direct access links to get started.
               </p>
 
               ${whatsappBannerHtml}
 
-              <!-- Corporate Enrollment Receipt / Invoice Box -->
-              <table width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8faf7; border: 1px solid #dbe7df; border-radius: 18px; margin-bottom: 28px; overflow: hidden;">
+              <!-- Structured Official Payment Receipt Grid -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border: 1px solid #d7e5dc; border-radius: 14px; margin-bottom: 24px; overflow: hidden;">
                 <tr>
-                  <td style="padding: 14px 22px; border-bottom: 1px solid #e4ece3; background-color: #eef6ed;">
-                    <table width="100%" cellspacing="0" cellpadding="0">
+                  <td colspan="2" style="padding: 12px 18px; background-color: #f0f6f2; border-bottom: 1px solid #d7e5dc;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr>
-                        <td>
-                          <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #065f46;">
-                            Official Admission &amp; Payment Receipt
-                          </span>
+                        <td style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.9px; color: #065f46;">
+                          Official Admission &amp; Payment Receipt
                         </td>
-                        <td style="text-align: right;">
-                          <span style="font-size: 11px; font-family: monospace; color: #374151; font-weight: 800;">
-                            ${invoiceRef}
-                          </span>
+                        <td align="right" style="font-size: 11px; font-family: 'Courier New', monospace; color: #374151; font-weight: 700;">
+                          ${escapeHtml(invoiceRef)}
                         </td>
                       </tr>
                     </table>
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding: 20px 22px;">
-                    <table width="100%" cellspacing="0" cellpadding="0">
-                      <tr>
-                        <td width="50%" style="vertical-align: top; padding-right: 12px;">
-                          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 700; margin-bottom: 3px;">
-                            Enrolled Student
-                          </div>
-                          <div style="font-size: 15px; font-weight: 800; color: #0b291b;">
-                            ${escapeHtml(studentName || "Student")}
-                          </div>
-                          <div style="font-size: 12px; color: #4b5563; margin-top: 1px;">
-                            Username: <strong>${escapeHtml(studentEmail)}</strong>
-                          </div>
-                        </td>
-                        <td width="50%" style="vertical-align: top; padding-left: 12px;">
-                          <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #6b7280; font-weight: 700; margin-bottom: 3px;">
-                            Payment Status
-                          </div>
-                          <div style="font-size: 14px; font-weight: 800; color: #065f46;">
-                            &#10003; Verified &amp; Paid (${escapeHtml(paymentGatewayLabel || "Online Payment")})
-                          </div>
-                          <div style="font-size: 12px; color: #4b5563; margin-top: 1px;">
-                            ${utrNumber ? `Ref: <strong style="font-family: monospace;">${escapeHtml(utrNumber)}</strong>` : "Verified Payment"}
-                          </div>
-                        </td>
-                      </tr>
-                    </table>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-right: 1px solid #ebf1ed; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">Student Name</div>
+                    <div style="font-size: 13px; font-weight: 700; color: #0b291b; margin-top: 2px;">${escapeHtml(studentName || "Student")}</div>
+                  </td>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">Payment Status</div>
+                    <div style="font-size: 13px; font-weight: 700; color: #059669; margin-top: 2px;">&#10003; Verified &amp; Paid</div>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-right: 1px solid #ebf1ed; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">Registered Email</div>
+                    <div style="font-size: 12px; font-weight: 600; color: #1f2937; margin-top: 2px; word-break: break-all;">${escapeHtml(studentEmail)}</div>
+                  </td>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">Payment Method</div>
+                    <div style="font-size: 12px; font-weight: 600; color: #1f2937; margin-top: 2px;">${escapeHtml(paymentGatewayLabel || "Online Payment")}</div>
+                  </td>
+                </tr>
+                ${studentPhone || utrNumber || paymentId ? `
+                <tr>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-right: 1px solid #ebf1ed; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">${studentPhone ? "Mobile / WhatsApp" : "Account Type"}</div>
+                    <div style="font-size: 12px; font-weight: 600; color: #1f2937; margin-top: 2px;">${studentPhone ? escapeHtml(studentPhone) : "Student Portal Account"}</div>
+                  </td>
+                  <td class="grid-half" width="50%" style="padding: 12px 18px; border-bottom: 1px solid #ebf1ed; vertical-align: top;">
+                    <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #6b7280; font-weight: 700;">Transaction Reference</div>
+                    <div style="font-size: 11px; font-family: 'Courier New', monospace; font-weight: 700; color: #1f2937; margin-top: 2px;">
+                      ${utrNumber ? `UTR: ${escapeHtml(utrNumber)}` : ""}${utrNumber && paymentId ? "<br>" : ""}${paymentId ? `ID: ${escapeHtml(paymentId)}` : !utrNumber ? "Verified" : ""}
+                    </div>
+                  </td>
+                </tr>` : ""}
+                <tr style="background-color: #f4f9f6;">
+                  <td style="padding: 14px 18px; font-size: 13px; font-weight: 700; color: #0b291b;">
+                    Total Verified Tuition / Fee Paid
+                  </td>
+                  <td align="right" style="padding: 14px 18px; font-size: 20px; font-weight: 800; color: #0b291b;">
+                    &#8377;${totalAmount.toLocaleString("en-IN")}
+                  </td>
+                </tr>
+              </table>
 
-                    <table width="100%" cellspacing="0" cellpadding="0" style="margin-top: 16px; padding-top: 14px; border-top: 1px dashed #cbdad0;">
+              <!-- Unlocked Courses Section -->
+              <div style="margin-bottom: 26px;">
+                <div style="margin-bottom: 12px;">
+                  <h3 style="margin: 0; color: #0b291b; font-size: 14px; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 800;">
+                    Your Unlocked Masterclasses (${courses.length})
+                  </h3>
+                  <p style="margin: 3px 0 0 0; font-size: 12px; color: #6b7280;">Access your lessons, PDF recipe manuals, and batch community links below.</p>
+                </div>
+                ${coursesListHtml}
+              </div>
+
+              <!-- Student Learning Console Quick Navigation Box -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8faf8; border: 1px solid #d7e5dc; border-radius: 14px; margin-bottom: 24px;">
+                <tr>
+                  <td style="padding: 22px 20px; text-align: center;">
+                    <div style="font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; color: #166534;">
+                      Student Learning Console
+                    </div>
+                    <h3 style="margin: 4px 0 14px 0; color: #0b291b; font-size: 16px; font-weight: 800;">
+                      Manage Your Courses, Notes &amp; Certificates
+                    </h3>
+                    <a href="${studentConsoleLink}" target="_blank" rel="noopener noreferrer" style="background-color: #166534; color: #ffffff; text-decoration: none; font-size: 13px; font-weight: 600; line-height: 1; padding: 13px 28px; border-radius: 8px; display: inline-block; margin-bottom: 18px;">
+                      Open Student Console &rarr;
+                    </a>
+
+                    <table role="presentation" width="100%" cellspacing="6" cellpadding="0">
                       <tr>
-                        <td style="font-size: 13px; font-weight: 700; color: #4b5563;">
-                          Total Verified Tuition / Enrollment Fee
+                        <td class="quick-tile" align="center" width="25%" style="background-color: #ffffff; border: 1px solid #dce8dd; border-radius: 10px; padding: 11px 6px;">
+                          <a href="${coursesDashboardLink}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: block;">
+                            <div style="font-size: 11px; font-weight: 700; color: #0b291b;">My Courses</div>
+                            <div style="font-size: 10px; color: #6b7280; margin-top: 2px;">Videos</div>
+                          </a>
                         </td>
-                        <td style="text-align: right; font-size: 19px; font-weight: 900; color: #0b291b;">
-                          &#8377;${totalAmount.toLocaleString("en-IN")}
+                        <td class="quick-tile" align="center" width="25%" style="background-color: #ffffff; border: 1px solid #dce8dd; border-radius: 10px; padding: 11px 6px;">
+                          <a href="${coursesDashboardLink}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: block;">
+                            <div style="font-size: 11px; font-weight: 700; color: #0b291b;">Recipe Notes</div>
+                            <div style="font-size: 10px; color: #6b7280; margin-top: 2px;">PDF Guides</div>
+                          </a>
+                        </td>
+                        <td class="quick-tile" align="center" width="25%" style="background-color: #ffffff; border: 1px solid #dce8dd; border-radius: 10px; padding: 11px 6px;">
+                          <a href="${certificatesDashboardLink}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: block;">
+                            <div style="font-size: 11px; font-weight: 700; color: #0b291b;">Certificates</div>
+                            <div style="font-size: 10px; color: #6b7280; margin-top: 2px;">Download</div>
+                          </a>
+                        </td>
+                        <td class="quick-tile" align="center" width="25%" style="background-color: #ffffff; border: 1px solid #dce8dd; border-radius: 10px; padding: 11px 6px;">
+                          <a href="${communityLink}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; display: block;">
+                            <div style="font-size: 11px; font-weight: 700; color: #0b291b;">Batch Chat</div>
+                            <div style="font-size: 10px; color: #6b7280; margin-top: 2px;">Q&amp;A Help</div>
+                          </a>
                         </td>
                       </tr>
                     </table>
@@ -312,103 +458,58 @@ export async function sendEnrollmentApprovalEmail({
                 </tr>
               </table>
 
-              <!-- Student Console Quick Navigation Bar -->
-              <div style="background-color: #ffffff; border: 1px solid #dce8dd; border-radius: 18px; padding: 20px; margin-bottom: 28px; box-shadow: 0 2px 8px rgba(0,0,0,0.03);">
-                <div style="text-align: center; margin-bottom: 16px;">
-                  <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px; color: #166534;">
-                    Student Learning Console
-                  </span>
-                  <h3 style="margin: 4px 0 0 0; color: #0b291b; font-size: 16px; font-weight: 800;">
-                    Manage Your Courses, Notes &amp; Certificates
-                  </h3>
-                </div>
-
-                <div style="text-align: center; margin-bottom: 18px;">
-                  <a href="${studentConsoleLink}" style="background-color: #166534; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 800; padding: 13px 32px; border-radius: 50px; display: inline-block; box-shadow: 0 4px 14px rgba(22, 101, 52, 0.30); letter-spacing: 0.2px;">
-                    Open Student Console &rarr;
-                  </a>
-                </div>
-
-                <!-- 4 Quick Portal Shortcuts -->
-                <table width="100%" cellspacing="0" cellpadding="0" style="border-top: 1px solid #edf3ec; padding-top: 14px;">
-                  <tr>
-                    <td align="center" width="25%" style="padding: 6px;">
-                      <a href="${coursesDashboardLink}" style="text-decoration: none; display: block;">
-                        <span style="font-size: 18px;">🎓</span>
-                        <div style="font-size: 11px; font-weight: 800; color: #0b291b; margin-top: 3px;">My Courses</div>
-                      </a>
-                    </td>
-                    <td align="center" width="25%" style="padding: 6px;">
-                      <a href="${coursesDashboardLink}" style="text-decoration: none; display: block;">
-                        <span style="font-size: 18px;">📄</span>
-                        <div style="font-size: 11px; font-weight: 800; color: #0b291b; margin-top: 3px;">Recipe Notes</div>
-                      </a>
-                    </td>
-                    <td align="center" width="25%" style="padding: 6px;">
-                      <a href="${certificatesDashboardLink}" style="text-decoration: none; display: block;">
-                        <span style="font-size: 18px;">🏆</span>
-                        <div style="font-size: 11px; font-weight: 800; color: #0b291b; margin-top: 3px;">Certificates</div>
-                      </a>
-                    </td>
-                    <td align="center" width="25%" style="padding: 6px;">
-                      <a href="${communityLink}" style="text-decoration: none; display: block;">
-                        <span style="font-size: 18px;">💬</span>
-                        <div style="font-size: 11px; font-weight: 800; color: #0b291b; margin-top: 3px;">Batch Chat</div>
-                      </a>
-                    </td>
-                  </tr>
-                </table>
-              </div>
-
-              <!-- Unlocked Courses with Direct Launch Links -->
-              <div style="margin-bottom: 28px;">
-                <div style="margin-bottom: 12px;">
-                  <h3 style="margin: 0; color: #0b291b; font-size: 15px; text-transform: uppercase; letter-spacing: 0.6px; font-weight: 800;">
-                    Your Unlocked Masterclasses (${courses.length})
-                  </h3>
-                  <p style="margin: 2px 0 0 0; font-size: 12px; color: #6b7280;">Click below to launch your video modules and download formula sheets.</p>
-                </div>
-
-                ${coursesListHtml}
-              </div>
-
               <!-- 3-Step Corporate Onboarding Guide -->
-              <div style="background-color: #ffffff; border: 1px solid #e2ebd8; border-radius: 18px; padding: 22px; margin-bottom: 26px;">
-                <h4 style="margin: 0 0 14px 0; color: #0b291b; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px;">
-                  📘 3 Steps to Begin Your Formulation Training
-                </h4>
-                <table width="100%" cellspacing="0" cellpadding="0">
-                  <tr>
-                    <td width="30" style="vertical-align: top; font-size: 16px; padding-bottom: 12px;">1️⃣</td>
-                    <td style="padding-bottom: 12px; font-size: 13px; color: #374151; line-height: 1.55;">
-                      <strong>Sign In to Your Account:</strong> Visit <a href="${appUrl}/login" style="color: #166534; font-weight: 700;">learn.charanorganics.com</a> using your email (<strong>${escapeHtml(studentEmail)}</strong>).
-                    </td>
-                  </tr>
-                  <tr>
-                    <td width="30" style="vertical-align: top; font-size: 16px; padding-bottom: 12px;">2️⃣</td>
-                    <td style="padding-bottom: 12px; font-size: 13px; color: #374151; line-height: 1.55;">
-                      <strong>Watch Lesson Videos &amp; Download PDFs:</strong> Stream HD laboratory demonstrations at your own pace from your phone, tablet, or laptop. Download printable formulation recipe percentages.
-                    </td>
-                  </tr>
-                  <tr>
-                    <td width="30" style="vertical-align: top; font-size: 16px;">3️⃣</td>
-                    <td style="font-size: 13px; color: #374151; line-height: 1.55;">
-                      <strong>Earn Your Certificate &amp; Ask Questions:</strong> Complete lessons to earn your verifiable Certificate of Completion under <a href="${certificatesDashboardLink}" style="color: #166534; font-weight: 700;">Certificates</a> and ask formulation questions in the <a href="${communityLink}" style="color: #166534; font-weight: 700;">Community</a>.
-                    </td>
-                  </tr>
-                </table>
-              </div>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border: 1px solid #e2ebd8; border-radius: 14px; margin-bottom: 22px;">
+                <tr>
+                  <td style="padding: 18px 20px;">
+                    <div style="margin: 0 0 14px 0; color: #0b291b; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.7px;">
+                      3 Steps to Begin Your Formulation Training
+                    </div>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td width="34" style="vertical-align: top; padding-bottom: 12px;">
+                          <div style="width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background-color: #e6f4ec; color: #166534; font-size: 12px; font-weight: 800; text-align: center;">1</div>
+                        </td>
+                        <td style="padding-bottom: 12px; font-size: 13px; color: #374151; line-height: 1.55;">
+                          <strong>Sign In to Your Account:</strong> Open <a href="${appUrl}/login" style="color: #166534; font-weight: 700; text-decoration: underline;">learn.charanorganics.com</a> using <strong>${escapeHtml(studentEmail)}</strong>.
+                        </td>
+                      </tr>
+                      <tr>
+                        <td width="34" style="vertical-align: top; padding-bottom: 12px;">
+                          <div style="width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background-color: #e6f4ec; color: #166534; font-size: 12px; font-weight: 800; text-align: center;">2</div>
+                        </td>
+                        <td style="padding-bottom: 12px; font-size: 13px; color: #374151; line-height: 1.55;">
+                          <strong>Watch Lessons &amp; Download PDFs:</strong> Stream HD training videos anytime on phone, tablet, or laptop and download formulation sheets.
+                        </td>
+                      </tr>
+                      <tr>
+                        <td width="34" style="vertical-align: top;">
+                          <div style="width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background-color: #e6f4ec; color: #166534; font-size: 12px; font-weight: 800; text-align: center;">3</div>
+                        </td>
+                        <td style="font-size: 13px; color: #374151; line-height: 1.55;">
+                          <strong>Ask Questions &amp; Earn Certificate:</strong> Post questions directly beneath your lesson or in <a href="${communityLink}" style="color: #166534; font-weight: 700; text-decoration: underline;">Community</a>, and download your certificate under <a href="${certificatesDashboardLink}" style="color: #166534; font-weight: 700; text-decoration: underline;">Certificates</a>.
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
 
               <!-- Student Helpline & Support Desk -->
-              <table width="100%" cellspacing="0" cellpadding="0" style="background-color: #f7faf5; border-radius: 16px; border: 1px solid #dce8dd; padding: 18px; margin-bottom: 22px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f7faf8; border-radius: 12px; border: 1px solid #dce8dd;">
                 <tr>
-                  <td style="font-size: 12px; color: #4b5563; line-height: 1.7; text-align: center;">
-                    <strong style="color: #0b291b; font-size: 13px;">Academy Student Support &amp; Faculty Desk</strong><br>
-                    WhatsApp Helpline: <a href="https://wa.me/${PAYMENT_CONFIG.supportWhatsapp}" style="color: #166534; font-weight: 800; text-decoration: none;">+91 ${PAYMENT_CONFIG.supportPhone}</a> &nbsp;|&nbsp;
-                    Phone: <a href="tel:${PAYMENT_CONFIG.supportPhone}" style="color: #166534; font-weight: 800; text-decoration: none;">+91 ${PAYMENT_CONFIG.supportPhone}</a> &nbsp;|&nbsp;
-                    Alternate: <a href="tel:${PAYMENT_CONFIG.upiPhoneNumber}" style="color: #166534; font-weight: 800; text-decoration: none;">+91 ${PAYMENT_CONFIG.upiPhoneNumber}</a><br>
-                    Official Email: <a href="mailto:orders@charanorganics.com" style="color: #166534; font-weight: 700; text-decoration: none;">orders@charanorganics.com</a> &nbsp;|&nbsp;
-                    Operating Hours: Mon &ndash; Sat, 9:00 AM &ndash; 7:00 PM IST
+                  <td style="padding: 16px 18px; font-size: 12px; color: #4b5563; line-height: 1.8; text-align: center;">
+                    <div style="color: #0b291b; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 4px;">
+                      Academy Student Support &amp; Faculty Desk
+                    </div>
+                    WhatsApp: <a href="https://wa.me/${PAYMENT_CONFIG.supportWhatsapp}" style="color: #008069; font-weight: 700; text-decoration: none;">+91 ${PAYMENT_CONFIG.supportPhone}</a>
+                    &nbsp;&middot;&nbsp;
+                    Phone: <a href="tel:${PAYMENT_CONFIG.supportPhone}" style="color: #166534; font-weight: 700; text-decoration: none;">+91 ${PAYMENT_CONFIG.supportPhone}</a>
+                    &nbsp;&middot;&nbsp;
+                    Alt: <a href="tel:${PAYMENT_CONFIG.upiPhoneNumber}" style="color: #166534; font-weight: 700; text-decoration: none;">+91 ${PAYMENT_CONFIG.upiPhoneNumber}</a><br>
+                    Email: <a href="mailto:orders@charanorganics.com" style="color: #166534; font-weight: 700; text-decoration: none;">orders@charanorganics.com</a>
+                    &nbsp;&middot;&nbsp;
+                    Mon &ndash; Sat, 9:00 AM &ndash; 7:00 PM IST
                   </td>
                 </tr>
               </table>

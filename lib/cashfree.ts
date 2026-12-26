@@ -622,6 +622,7 @@ export async function fulfillCashfreeOrder(
     selectedAll: Boolean(reqRow?.selected_all),
   });
 
+  const courseExpiresMap = new Map<string, string | null>();
   for (const c of fetchedCourses) {
     const resolvedPlan = resolvePlanFromRequestData({
       courseDurations: requestCourseDurations,
@@ -639,6 +640,7 @@ export async function fulfillCashfreeOrder(
         ? c.launch_date
         : nowIso;
     const expiresAt = calculateExpiresAt(resolvedPlan.durationDays, expiryStartIso);
+    courseExpiresMap.set(c.id, expiresAt);
 
     const upsertRes = await upsertEnrollmentsWithExpiry(admin, {
       userId,
@@ -815,13 +817,15 @@ export async function fulfillCashfreeOrder(
         sendEnrollmentApprovalEmail({
           studentEmail,
           studentName: studentName || studentEmail.split("@")[0] || "Valued Learner",
+          studentPhone: studentPhone || null,
           courses: fulfilledCourses.map((c) => ({
             id: c.id,
             title: c.title,
-            price: c.price_inr,
+            price: courseAmounts.get(c.id) ?? effectiveAmount,
             slug: c.slug,
             thumbnail_url: c.thumbnail_url,
             planName: c.planName,
+            expiresAt: courseExpiresMap.get(c.id) ?? null,
             whatsappGroupLink: c.whatsappGroupLink,
             isUpcoming: c.isUpcoming,
             launchDate: c.launchDate,
@@ -829,6 +833,7 @@ export async function fulfillCashfreeOrder(
           totalAmount: effectiveAmount,
           utrNumber: displayRef,
           requestId: cleanOrderId,
+          paymentId: cfPaymentId,
           requestedCourseTitles: courseSummary,
           paymentGatewayLabel: `Cashfree Payment Gateway (${paymentMethodLabel})`,
         }).catch((err) =>

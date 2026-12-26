@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import Link from "next/link";
+import { useEffect, useState } from "react";
 import {
   MessageCircle,
   Send,
   Trash2,
   Pin,
   ShieldCheck,
-  User,
   Loader2,
   AlertCircle,
   Sparkles,
+  Reply,
+  CheckCircle2,
+  X,
 } from "lucide-react";
 import {
   getLessonComments,
@@ -35,7 +36,12 @@ export function LessonDiscussion({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+
+  // Admin inline reply state
+  const [replyingToId, setReplyingToId] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replySubmitting, setReplySubmitting] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
 
   // Load comments on mount or when course/lesson changes
   useEffect(() => {
@@ -65,7 +71,7 @@ export function LessonDiscussion({
     };
   }, [courseSlug, lessonSlug]);
 
-  // Handle comment submission
+  // Handle top-level question submission
   async function handleSubmit() {
     const text = commentText.trim();
     if (!text || submitting) return;
@@ -96,6 +102,45 @@ export function LessonDiscussion({
     }
   }
 
+  // Handle admin reply submission
+  async function handleReplySubmit(parentId: string) {
+    const text = replyText.trim();
+    if (!text || replySubmitting) return;
+
+    try {
+      setReplySubmitting(true);
+      setReplyError(null);
+
+      const res = await postLessonComment({
+        courseSlug,
+        lessonSlug,
+        body: text,
+        parentId,
+      });
+
+      if (res.error) {
+        setReplyError(res.error);
+        return;
+      }
+
+      if (res.comment) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId
+              ? { ...c, replies: [...(c.replies ?? []), res.comment!] }
+              : c
+          )
+        );
+        setReplyText("");
+        setReplyingToId(null);
+      }
+    } catch (err: any) {
+      setReplyError(err?.message || "Failed to post reply. Please try again.");
+    } finally {
+      setReplySubmitting(false);
+    }
+  }
+
   // Handle Ctrl+Enter shortcut
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
@@ -104,15 +149,31 @@ export function LessonDiscussion({
     }
   }
 
-  // Handle comment deletion
-  async function handleDelete(commentId: string) {
-    if (!window.confirm("Are you sure you want to delete this comment?")) return;
+  // Handle comment or reply deletion
+  async function handleDelete(commentId: string, parentId?: string | null) {
+    if (
+      !window.confirm(
+        parentId
+          ? "Are you sure you want to delete this reply?"
+          : "Are you sure you want to delete this question and any replies?"
+      )
+    ) {
+      return;
+    }
 
     try {
       setDeletingId(commentId);
       const res = await deleteLessonComment(commentId, courseSlug, lessonSlug);
       if (res.error) {
         alert(res.error);
+      } else if (parentId) {
+        setComments((prev) =>
+          prev.map((c) =>
+            c.id === parentId
+              ? { ...c, replies: (c.replies ?? []).filter((r) => r.id !== commentId) }
+              : c
+          )
+        );
       } else {
         setComments((prev) => prev.filter((c) => c.id !== commentId));
       }
@@ -145,7 +206,7 @@ export function LessonDiscussion({
       <div className="flex items-center justify-between pb-3 border-b border-white/10">
         <h2 className="flex items-center gap-2 text-lg font-black sm:text-xl text-white">
           <MessageCircle size={22} className="text-emerald-400" />
-          <span>Lesson Discussion & Q&amp;A</span>
+          <span>Lesson Discussion &amp; Q&amp;A</span>
         </h2>
         <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-white/10 text-cream/80">
           {comments.length} {comments.length === 1 ? "Question" : "Questions"}
@@ -227,6 +288,8 @@ export function LessonDiscussion({
           comments.map((comment) => {
             const isAdmin = comment.author_role === "admin";
             const isAuthor = comment.is_author;
+            const replies = comment.replies ?? [];
+            const isReplyingHere = replyingToId === comment.id;
             const initials = (comment.author_name || "S")
               .split(" ")
               .map((n) => n[0])
@@ -248,8 +311,8 @@ export function LessonDiscussion({
                 {/* Header row: Author details & meta */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    {/* Avatar */}
                     {comment.author_avatar ? (
+                      // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={comment.author_avatar}
                         alt={comment.author_name}
@@ -290,6 +353,12 @@ export function LessonDiscussion({
                             <Pin size={10} /> Pinned
                           </span>
                         )}
+
+                        {replies.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            <CheckCircle2 size={10} /> Answered
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-[11px] text-cream/50 mt-0.5">
@@ -305,7 +374,7 @@ export function LessonDiscussion({
                       onClick={() => handleDelete(comment.id)}
                       disabled={deletingId === comment.id}
                       className="rounded-lg p-1.5 text-cream/40 hover:text-rose-400 hover:bg-rose-500/10 transition"
-                      title="Delete this comment"
+                      title="Delete this question"
                     >
                       {deletingId === comment.id ? (
                         <Loader2 size={14} className="animate-spin text-rose-400" />
@@ -320,6 +389,132 @@ export function LessonDiscussion({
                 <div className="mt-3 text-xs sm:text-sm text-cream/90 whitespace-pre-wrap break-words leading-relaxed pl-12">
                   {comment.body}
                 </div>
+
+                {/* Admin Reply Action */}
+                {comment.can_reply && (
+                  <div className="mt-3 pl-12">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (isReplyingHere) {
+                          setReplyingToId(null);
+                          setReplyText("");
+                          setReplyError(null);
+                        } else {
+                          setReplyingToId(comment.id);
+                          setReplyText("");
+                          setReplyError(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 transition cursor-pointer"
+                    >
+                      {isReplyingHere ? <X size={12} /> : <Reply size={12} />}
+                      <span>{isReplyingHere ? "Cancel Reply" : "Reply as Instructor"}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Inline Admin Reply Composer */}
+                {comment.can_reply && isReplyingHere && (
+                  <div className="mt-3 ml-6 sm:ml-12 rounded-xl border border-emerald-500/35 bg-emerald-950/30 p-3 space-y-2.5">
+                    <textarea
+                      value={replyText}
+                      onChange={(e) => setReplyText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          handleReplySubmit(comment.id);
+                        }
+                      }}
+                      disabled={replySubmitting}
+                      maxLength={2000}
+                      rows={2}
+                      placeholder={`Write your reply to ${comment.author_name}...`}
+                      className="w-full resize-none rounded-lg bg-white/5 border border-white/10 focus:border-emerald-500/50 p-2.5 text-xs sm:text-sm text-white outline-none placeholder:text-cream/40"
+                    />
+                    {replyError && (
+                      <p className="text-[11px] text-rose-300 flex items-center gap-1">
+                        <AlertCircle size={12} /> {replyError}
+                      </p>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] text-cream/40 hidden sm:inline">
+                        Ctrl + Enter to send
+                      </span>
+                      <div className="flex items-center gap-2 ml-auto">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplyingToId(null);
+                            setReplyText("");
+                            setReplyError(null);
+                          }}
+                          className="rounded-lg px-3 py-1.5 text-[11px] font-semibold text-cream/70 hover:bg-white/10 transition cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleReplySubmit(comment.id)}
+                          disabled={replySubmitting || !replyText.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 px-3.5 py-1.5 text-[11px] font-bold text-white transition cursor-pointer"
+                        >
+                          {replySubmitting ? (
+                            <Loader2 size={12} className="animate-spin" />
+                          ) : (
+                            <Send size={12} />
+                          )}
+                          <span>{replySubmitting ? "Sending..." : "Send Reply"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Nested Instructor / Admin Replies */}
+                {replies.length > 0 && (
+                  <div className="mt-4 ml-6 sm:ml-12 space-y-2.5 border-l-2 border-emerald-500/40 pl-3 sm:pl-4">
+                    {replies.map((reply) => (
+                      <div
+                        key={reply.id}
+                        className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] p-3 sm:p-3.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-bold text-white">
+                              {reply.author_name}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/20 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                              <ShieldCheck size={10} /> Instructor Reply
+                            </span>
+                            <span className="text-[10px] text-cream/50">
+                              {formatCommentDate(reply.created_at)}
+                            </span>
+                          </div>
+
+                          {reply.can_delete && (
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(reply.id, comment.id)}
+                              disabled={deletingId === reply.id}
+                              className="rounded-lg p-1 text-cream/40 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                              title="Delete this reply"
+                            >
+                              {deletingId === reply.id ? (
+                                <Loader2 size={12} className="animate-spin text-rose-400" />
+                              ) : (
+                                <Trash2 size={12} />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-xs sm:text-sm text-cream/90 whitespace-pre-wrap break-words leading-relaxed">
+                          {reply.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })

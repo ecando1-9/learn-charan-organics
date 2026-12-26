@@ -399,7 +399,11 @@ export async function approveEnrollment(requestId: string) {
       sendEnrollmentApprovalEmail({
         studentEmail,
         studentName: studentName || studentEmail.split("@")[0] || "Valued Learner",
-        courses: enrichedEmailCourses,
+        studentPhone: studentPhone || null,
+        courses: enrichedEmailCourses.map((c) => ({
+          ...c,
+          price: courseAmounts.get(c.id) ?? c.price,
+        })),
         totalAmount: Number(request.amount_inr) || 0,
         utrNumber: request.utr_number,
         requestId,
