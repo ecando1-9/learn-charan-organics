@@ -19,12 +19,23 @@ export function SiteFooter() {
               <ShieldCheck size={16} /> Registered Trademark under The Trademarks Act 1999
             </div>
 
+            <div className="pt-1">
+              <a
+                href="https://charanorganics.com"
+                target="_blank"
+                rel="noopener me"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-bold text-cream hover:bg-leaf hover:text-white transition"
+              >
+                Shop Charan Organics Products <ExternalLink size={12} />
+              </a>
+            </div>
+
             {/* Social Channels */}
             <div className="flex gap-2.5 pt-2">
               <a
                 href="https://www.youtube.com/@charanorganics"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener noreferrer me"
                 className="grid size-9 place-items-center rounded-xl bg-white/10 text-white hover:bg-leaf hover:scale-105 transition"
                 aria-label="YouTube"
               >
@@ -33,7 +44,7 @@ export function SiteFooter() {
               <a
                 href="https://www.instagram.com/charanorganics"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener noreferrer me"
                 className="grid size-9 place-items-center rounded-xl bg-white/10 text-white hover:bg-leaf hover:scale-105 transition"
                 aria-label="Instagram"
               >
@@ -42,7 +53,7 @@ export function SiteFooter() {
               <a
                 href="https://wa.me/918985482084"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="nofollow noopener noreferrer"
                 className="grid size-9 place-items-center rounded-xl bg-white/10 text-white hover:bg-leaf hover:scale-105 transition"
                 aria-label="WhatsApp"
               >
@@ -93,6 +104,14 @@ export function SiteFooter() {
               <Link href="/enroll" prefetch={false} className="hover:text-white transition">
                 Single-Page Checkout
               </Link>
+              <a
+                href="https://charanorganics.com"
+                target="_blank"
+                rel="noopener me"
+                className="hover:text-white transition inline-flex items-center gap-1 text-emerald-300 font-semibold"
+              >
+                Online Store (Shop) <ExternalLink size={11} />
+              </a>
             </div>
           </div>
 
@@ -111,10 +130,10 @@ export function SiteFooter() {
               <Link href="/faq" prefetch={false} className="hover:text-white transition">
                 Frequently Asked Questions
               </Link>
-              <Link href="/community" prefetch={false} className="hover:text-white transition">
+              <Link href="/community" prefetch={false} rel="nofollow" className="hover:text-white transition">
                 Batch Community Chat
               </Link>
-              <Link href="/dashboard" prefetch={false} className="hover:text-white transition">
+              <Link href="/dashboard" prefetch={false} rel="nofollow" className="hover:text-white transition">
                 Student Learning Portal
               </Link>
             </div>
@@ -141,7 +160,7 @@ export function SiteFooter() {
               <a
                 href="https://wa.me/918985482084"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="nofollow noopener noreferrer"
                 className="inline-flex items-center gap-1.5 text-leaf font-bold hover:underline"
               >
                 <MessageCircle size={15} /> WhatsApp Helpline
@@ -161,7 +180,7 @@ export function SiteFooter() {
           <a
             href="https://ecantechesolutions.vercel.app/"
             target="_blank"
-            rel="noopener noreferrer"
+            rel="nofollow noopener noreferrer"
             className="inline-flex items-center gap-1.5 text-[11px] font-bold text-cream/70 transition hover:text-white"
           >
             Developed by Ecantech eSolutions <ExternalLink size={12} />

@@ -26,8 +26,31 @@ import { TrendingCoursesSection } from "@/components/home/trending-courses-secti
 import { RecentlyAddedCoursesSection } from "@/components/home/recently-added-courses-section";
 import { TestimonialsSection } from "@/components/home/testimonials-section";
 import type { Course } from "@/lib/types";
+import type { Metadata } from "next";
+import { DEFAULT_DESCRIPTION, DEFAULT_KEYWORDS, DEFAULT_TITLE, SITE_URL } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: { absolute: DEFAULT_TITLE },
+  description: DEFAULT_DESCRIPTION,
+  keywords: DEFAULT_KEYWORDS,
+  alternates: {
+    canonical: SITE_URL,
+    languages: {
+      "en-IN": SITE_URL,
+      "x-default": SITE_URL,
+    },
+  },
+  openGraph: {
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: SITE_URL,
+    type: "website",
+    locale: "en_IN",
+    images: [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: "Charan Organics Academy" }],
+  },
+};
 
 export default async function HomePage() {
   const [

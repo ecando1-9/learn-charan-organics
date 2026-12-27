@@ -1,14 +1,21 @@
-import { type Metadata } from "next";
 import Link from "next/link";
 import { Play, Youtube, Sparkles, BookOpen, ArrowRight, CheckCircle2, Video } from "lucide-react";
 import { Section } from "@/components/ui/section";
 import { createClient } from "@/lib/supabase/server";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Free Classes | Charan Organics Academy",
+export const metadata = buildPageMetadata({
+  title: "Free Herbal & Soap Making Classes",
   description:
-    "Watch free herbal cosmetic formulation classes. Learn soap, shampoo, and natural hair care basics from Charan Organics Academy — 100% free.",
-};
+    "Watch free herbal cosmetic formulation classes from Charan Organics Academy. Learn soap making, shampoo making, and natural hair care basics 100% free online.",
+  path: "/free-classes",
+  keywords: [
+    "free soap making classes",
+    "free herbal cosmetic course",
+    "charan organics free classes",
+    "learn organic products free",
+  ],
+});
 
 export const dynamic = "force-dynamic";
 

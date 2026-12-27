@@ -72,7 +72,7 @@ export default function ContactPage() {
               <a
                 href="https://wa.me/918985482084?text=Hi%20Charan%20Organics%20Academy%2C%20I%20have%20an%20inquiry%20regarding%20courses."
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="nofollow noopener noreferrer"
                 className="group flex items-start gap-4 rounded-[1.75rem] border border-forest/10 bg-white p-5 shadow-soft transition hover:border-emerald-500 hover:shadow-glass dark:border-white/10 dark:bg-white/5"
               >
                 <div className="grid size-12 shrink-0 place-items-center rounded-2xl bg-emerald-500/10 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition">

@@ -2,13 +2,16 @@ import { createClient } from "@/lib/supabase/server";
 import { claimPreEnrollments } from "@/lib/pre-enrollments";
 import { getUserAccessiblePdfLibrary } from "@/lib/saved-pdfs";
 import { PdfLibraryClient } from "@/components/pdfs/pdf-library-client";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = {
+export const metadata = buildPageMetadata({
   title: "My Course PDFs & Saved Guides",
-  description: "View-only formulation PDFs and saved course study guides.",
-};
+  description: "View-only formulation PDFs and saved course study guides for enrolled Charan Organics Academy students.",
+  path: "/pdfs",
+  noIndex: true,
+});
 
 export default async function PdfsPage() {
   const supabase = await createClient();

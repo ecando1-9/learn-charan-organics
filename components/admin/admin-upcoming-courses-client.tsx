@@ -9,6 +9,7 @@ import {
 import { formatCurrency, formatISTDate, isLaunchDateInFutureIST } from "@/lib/utils";
 import { EditCourseModal } from "@/components/admin/course-create-form";
 import { AddCourseModal } from "@/components/admin/course-create-form";
+import { toggleCourseVisibility } from "@/app/actions/courses";
 
 export type UpcomingCourseItem = {
   id: string;
@@ -212,6 +213,24 @@ export function AdminUpcomingCoursesClient({
                       className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full bg-forest hover:bg-leaf text-white px-4 py-2.5 text-xs font-black shadow-sm transition active:scale-95 cursor-pointer"
                     >
                       <Pencil size={13} /> Edit / Upload Videos
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await toggleCourseVisibility(course.id, !course.published);
+                        if (res.error) alert("Failed to update visibility: " + res.error);
+                        else window.location.reload();
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-full px-3 py-2 text-xs font-bold border transition cursor-pointer ${
+                        course.published
+                          ? "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+                          : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+                      }`}
+                      title={course.published ? "Hide from public catalog" : "Show in public catalog"}
+                    >
+                      {course.published ? <EyeOff size={13} /> : <Eye size={13} />}
+                      <span>{course.published ? "Hide" : "Show"}</span>
                     </button>
 
                     <Link

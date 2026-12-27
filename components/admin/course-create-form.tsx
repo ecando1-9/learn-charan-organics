@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useId, useCallback } from "react";
+import { createPortal } from "react-dom";
 import {
   CheckCircle2, Image as ImageIcon, IndianRupee,
-  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar, MessageCircle
+  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar, MessageCircle, AlertTriangle, Save
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
@@ -13,7 +14,7 @@ import { computeVariantEnhancements } from "@/lib/course-variants";
 import { parsePdfResources, CoursePdfResource } from "@/lib/course-pdfs";
 import { uploadImageAction } from "@/app/actions/cloudinary";
 import { formatISTDate } from "@/lib/course-data";
-import { shiftCourseOrderConflict } from "@/app/actions/courses";
+import { shiftCourseOrderConflict, revalidateCourseCaches } from "@/app/actions/courses";
 import { saveCourseWhatsappLink } from "@/app/actions/course-whatsapp";
 import { isValidWhatsappGroupLinkInput } from "@/lib/course-whatsapp";
 
@@ -79,7 +80,31 @@ const DEFAULT_VARIANTS: DurationVariantItem[] = [
 ];
 
 /* ─────────────────── ADD modal ─────────────────── */
+type CourseDraftPayload = {
+  title: string;
+  youtubeUrl: string;
+  bunnyVideoId: string;
+  pdfUrl: string;
+  pdfMaterials: PdfMaterialItem[];
+  isFree: boolean;
+  price: string;
+  price1Year: string;
+  variants: DurationVariantItem[];
+  published: boolean;
+  thumbnailUrl: string;
+  description: string;
+  sortOrder: string;
+  availabilityStatus: "available" | "upcoming";
+  launchDate: string;
+  whatsappGroupLink: string;
+  savedAt: string;
+};
+
 export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: boolean }) {
+  const draftKey = defaultUpcoming
+    ? "coa_add_course_draft_upcoming"
+    : "coa_add_course_draft_available";
+
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
@@ -101,6 +126,159 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
   const [whatsappGroupLink, setWhatsappGroupLink] = useState("");
   const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [hasSavedDraftBadge, setHasSavedDraftBadge] = useState(false);
+  const [showExitConfirm, setShowExitConfirm] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const pushedHistoryRef = useRef(false);
+
+  useEffect(() => {
+    setMounted(true);
+    try {
+      setHasSavedDraftBadge(Boolean(localStorage.getItem(draftKey)));
+    } catch {
+      // ignore storage errors
+    }
+  }, [draftKey]);
+
+  const hasDraftData = useMemo(() => {
+    return Boolean(
+      title.trim() ||
+        youtubeUrl.trim() ||
+        bunnyVideoId.trim() ||
+        pdfUrl.trim() ||
+        pdfMaterials.length > 0 ||
+        thumbnailUrl.trim() ||
+        description.trim() ||
+        launchDate.trim() ||
+        whatsappGroupLink.trim() ||
+        isFree ||
+        price !== "199" ||
+        price1Year.trim()
+    );
+  }, [
+    title,
+    youtubeUrl,
+    bunnyVideoId,
+    pdfUrl,
+    pdfMaterials,
+    thumbnailUrl,
+    description,
+    launchDate,
+    whatsappGroupLink,
+    isFree,
+    price,
+    price1Year,
+  ]);
+
+  const clearDraftStorage = useCallback(() => {
+    try {
+      localStorage.removeItem(draftKey);
+    } catch {
+      // ignore
+    }
+    setHasSavedDraftBadge(false);
+    setDraftRestored(false);
+  }, [draftKey]);
+
+  const saveDraftNow = useCallback(() => {
+    if (!hasDraftData) return;
+    try {
+      const payload: CourseDraftPayload = {
+        title,
+        youtubeUrl,
+        bunnyVideoId,
+        pdfUrl,
+        pdfMaterials,
+        isFree,
+        price,
+        price1Year,
+        variants,
+        published,
+        thumbnailUrl,
+        description,
+        sortOrder,
+        availabilityStatus,
+        launchDate,
+        whatsappGroupLink,
+        savedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(draftKey, JSON.stringify(payload));
+      setHasSavedDraftBadge(true);
+    } catch {
+      // ignore quota errors
+    }
+  }, [
+    draftKey,
+    hasDraftData,
+    title,
+    youtubeUrl,
+    bunnyVideoId,
+    pdfUrl,
+    pdfMaterials,
+    isFree,
+    price,
+    price1Year,
+    variants,
+    published,
+    thumbnailUrl,
+    description,
+    sortOrder,
+    availabilityStatus,
+    launchDate,
+    whatsappGroupLink,
+  ]);
+
+  // Auto-save draft whenever any field changes while modal is open
+  useEffect(() => {
+    if (!open || !hasDraftData) return;
+    const t = setTimeout(saveDraftNow, 250);
+    return () => clearTimeout(t);
+  }, [open, hasDraftData, saveDraftNow]);
+
+  // Restore saved draft when opening modal
+  function openModal() {
+    setMessage(null);
+    setShowExitConfirm(false);
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<CourseDraftPayload>;
+        if (parsed && typeof parsed === "object") {
+          setTitle(parsed.title ?? "");
+          setYoutubeUrl(parsed.youtubeUrl ?? "");
+          setBunnyVideoId(parsed.bunnyVideoId ?? "");
+          setPdfUrl(parsed.pdfUrl ?? "");
+          setPdfMaterials(Array.isArray(parsed.pdfMaterials) ? parsed.pdfMaterials : []);
+          setIsFree(Boolean(parsed.isFree));
+          setPrice(parsed.price ?? "199");
+          setPrice1Year(parsed.price1Year ?? "");
+          setVariants(
+            Array.isArray(parsed.variants) && parsed.variants.length > 0
+              ? parsed.variants
+              : DEFAULT_VARIANTS
+          );
+          setPublished(parsed.published !== false);
+          setThumbnailUrl(parsed.thumbnailUrl ?? "");
+          setDescription(parsed.description ?? "");
+          setSortOrder(parsed.sortOrder ?? "1");
+          setAvailabilityStatus(
+            parsed.availabilityStatus === "upcoming" || parsed.availabilityStatus === "available"
+              ? parsed.availabilityStatus
+              : defaultUpcoming
+              ? "upcoming"
+              : "available"
+          );
+          setLaunchDate(parsed.launchDate ?? "");
+          setWhatsappGroupLink(parsed.whatsappGroupLink ?? "");
+          setDraftRestored(true);
+        }
+      }
+    } catch {
+      // ignore corrupted draft
+    }
+    setOpen(true);
+  }
 
   function reset() {
     setTitle(""); setYoutubeUrl(""); setBunnyVideoId(""); setPdfUrl(""); setPdfMaterials([]);
@@ -108,8 +286,106 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
     setThumbnailUrl(""); setDescription(""); setSortOrder("1");
     setAvailabilityStatus(defaultUpcoming ? "upcoming" : "available");
     setLaunchDate(""); setWhatsappGroupLink(""); setMessage(null);
+    setDraftRestored(false);
   }
-  function close() { setOpen(false); reset(); }
+
+  function releaseHistorySentinel() {
+    if (pushedHistoryRef.current) {
+      pushedHistoryRef.current = false;
+      try {
+        if (window.history.state?.coaAddCourseModal) {
+          window.history.back();
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function closeKeepDraft() {
+    saveDraftNow();
+    setShowExitConfirm(false);
+    setOpen(false);
+    releaseHistorySentinel();
+  }
+
+  function closeDiscardDraft() {
+    clearDraftStorage();
+    reset();
+    setShowExitConfirm(false);
+    setOpen(false);
+    releaseHistorySentinel();
+  }
+
+  function requestClose() {
+    if (loading) return;
+    if (hasDraftData) {
+      setShowExitConfirm(true);
+      return;
+    }
+    setOpen(false);
+    releaseHistorySentinel();
+  }
+
+  // Intercept browser Back button + Escape key + tab close while modal is open
+  useEffect(() => {
+    if (!open) return;
+
+    if (!pushedHistoryRef.current) {
+      try {
+        window.history.pushState({ coaAddCourseModal: true }, "", window.location.href);
+        pushedHistoryRef.current = true;
+      } catch {
+        // ignore
+      }
+    }
+
+    const onPopState = () => {
+      if (hasDraftData) {
+        // Re-push sentinel so user stays on page until they choose Save Draft / Discard / Keep Editing
+        try {
+          window.history.pushState({ coaAddCourseModal: true }, "", window.location.href);
+          pushedHistoryRef.current = true;
+        } catch {
+          // ignore
+        }
+        setShowExitConfirm(true);
+      } else {
+        pushedHistoryRef.current = false;
+        setOpen(false);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (showExitConfirm) {
+          setShowExitConfirm(false);
+        } else if (hasDraftData) {
+          setShowExitConfirm(true);
+        } else {
+          setOpen(false);
+          releaseHistorySentinel();
+        }
+      }
+    };
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasDraftData) return;
+      saveDraftNow();
+      e.preventDefault();
+      e.returnValue = "";
+    };
+
+    window.addEventListener("popstate", onPopState);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("popstate", onPopState);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [open, hasDraftData, showExitConfirm, saveDraftNow]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -328,24 +604,48 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       }
     }
 
+    await revalidateCourseCaches(courseSlug);
     setLoading(false);
+    clearDraftStorage();
     setMessage({ type: "success", text: `"${title}" added successfully! Refreshing…` });
-    setTimeout(() => { close(); window.location.reload(); }, 1200);
+    setTimeout(() => { closeDiscardDraft(); window.location.reload(); }, 1000);
   }
 
   return (
     <>
       <button
-        onClick={() => setOpen(true)}
+        onClick={openModal}
         className="inline-flex items-center gap-2 rounded-full bg-forest px-5 py-2.5 text-sm font-bold text-white shadow-soft hover:bg-leaf transition active:scale-95 cursor-pointer"
       >
         <Plus size={18} /> {defaultUpcoming ? "New Upcoming Course" : "New course"}
+        {hasSavedDraftBadge && (
+          <span className="ml-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-black">
+            Draft
+          </span>
+        )}
       </button>
 
       {open && (
         <CourseModal
           title={defaultUpcoming ? "Create Upcoming Course (Pre-Booking)" : "Add New Course"}
           subtitle="Fill in the details — configure pricing, launch date, and videos."
+          topNotice={
+            draftRestored ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-400/40 bg-amber-500/10 px-4 py-2.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                <span>Draft restored automatically so your entered details are not lost.</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearDraftStorage();
+                    reset();
+                  }}
+                  className="font-black underline hover:opacity-80 cursor-pointer"
+                >
+                  Clear Draft
+                </button>
+              </div>
+            ) : null
+          }
           fields={{
             title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
             price, price1Year, variants, published, thumbnailUrl, description,
@@ -366,9 +666,61 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
           message={message}
           submitLabel={availabilityStatus === "upcoming" ? "Create Upcoming Course" : "Add Course"}
           requireWhatsappLink={!isFree}
-          onClose={close}
+          onClose={requestClose}
           onSubmit={handleSubmit}
         />
+      )}
+
+      {/* Back / Close Unsaved Draft Confirmation Popup */}
+      {mounted && showExitConfirm && createPortal(
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onClick={() => setShowExitConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white dark:bg-[#0e1f18] p-6 shadow-2xl border border-forest/15 dark:border-white/15 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="grid size-10 shrink-0 place-items-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <AlertTriangle size={20} />
+              </div>
+              <div>
+                <h3 className="text-base font-black text-forest dark:text-cream">
+                  Leave course creation?
+                </h3>
+                <p className="mt-1 text-xs text-ink/65 dark:text-cream/65 leading-relaxed">
+                  You have unsaved course details. Save as draft to resume later without losing anything, or discard your draft.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-2">
+              <button
+                type="button"
+                onClick={closeKeepDraft}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-forest hover:bg-leaf text-white py-2.5 px-4 text-xs font-bold transition cursor-pointer"
+              >
+                <Save size={14} /> Save Draft &amp; Close
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowExitConfirm(false)}
+                className="w-full rounded-full border border-forest/20 dark:border-white/20 py-2.5 px-4 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={closeDiscardDraft}
+                className="w-full rounded-full py-2 px-4 text-xs font-bold text-rose-600 hover:bg-rose-500/10 transition cursor-pointer"
+              >
+                Discard Draft &amp; Close
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </>
   );
@@ -650,9 +1002,10 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       }
     }
 
+    await revalidateCourseCaches(course.slug);
     setLoading(false);
     setMessage({ type: "success", text: "Course updated successfully! Refreshing…" });
-    setTimeout(() => { close(); onDone(); window.location.reload(); }, 1200);
+    setTimeout(() => { close(); onDone(); window.location.reload(); }, 900);
   }
 
   async function handleDelete() {
@@ -661,6 +1014,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     const supabase = createClient();
     const { error } = await supabase.from("lms_courses").delete().eq("id", course.id);
     if (error) { alert("Delete failed: " + error.message); setDeleting(false); return; }
+    await revalidateCourseCaches(course.slug);
     window.location.reload();
   }
 
@@ -678,6 +1032,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     if (error) {
       alert("Failed to publish: " + error.message);
     } else {
+      await revalidateCourseCaches(course.slug);
       window.location.reload();
     }
   }
@@ -738,10 +1093,11 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
 
 /* ─────────────────── shared modal shell ─────────────────── */
 function CourseModal({
-  title, subtitle, fields, setters, loading, message, submitLabel, requireWhatsappLink = false, onClose, onSubmit, extraFooter,
+  title, subtitle, topNotice, fields, setters, loading, message, submitLabel, requireWhatsappLink = false, onClose, onSubmit, extraFooter,
 }: {
   title: string;
   subtitle: string;
+  topNotice?: React.ReactNode;
   requireWhatsappLink?: boolean;
   fields: {
     title: string; youtubeUrl: string; bunnyVideoId: string; pdfUrl: string;
@@ -780,7 +1136,13 @@ function CourseModal({
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadingThumb, setUploadingThumb] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [portalReady, setPortalReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const formId = useId();
+
+  useEffect(() => {
+    setPortalReady(true);
+  }, []);
 
   async function handleThumbnailUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -906,32 +1268,35 @@ function CourseModal({
 
   const isUpcoming = fields.availabilityStatus === "upcoming";
 
-  return (
+  const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-[110] flex items-end sm:items-center justify-center bg-black/65 p-0 sm:p-4 backdrop-blur-sm"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div
-        className="w-full max-w-xl rounded-[2.5rem] bg-white shadow-2xl dark:bg-[#0e1f18] max-h-[95vh] flex flex-col border border-forest/10 dark:border-white/10"
+        className="w-full max-w-xl rounded-t-[2rem] sm:rounded-[2.5rem] bg-white shadow-2xl dark:bg-[#0e1f18] max-h-[92dvh] flex flex-col border border-forest/10 dark:border-white/10 overflow-hidden"
         onKeyDown={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-forest/10 px-6 py-5 dark:border-white/10 shrink-0">
-          <div>
-            <h2 className="text-xl font-black text-forest dark:text-cream">{title}</h2>
+        <div className="flex items-center justify-between border-b border-forest/10 px-5 sm:px-6 py-4 dark:border-white/10 shrink-0">
+          <div className="min-w-0 pr-2">
+            <h2 className="text-lg sm:text-xl font-black text-forest dark:text-cream truncate">{title}</h2>
             <p className="mt-0.5 text-xs text-ink/55 dark:text-cream/55">{subtitle}</p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="grid size-9 place-items-center rounded-full bg-forest/5 hover:bg-forest/10 transition dark:bg-white/10 cursor-pointer"
+            className="grid size-9 shrink-0 place-items-center rounded-full bg-forest/5 hover:bg-forest/10 transition dark:bg-white/10 cursor-pointer"
+            aria-label="Close modal"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Form */}
-        <form onSubmit={onSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+        {/* Scrollable Form Fields */}
+        <form id={formId} onSubmit={onSubmit} className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 overscroll-contain">
+          {topNotice}
 
           {/* Thumbnail preview */}
           {previewThumb && (
@@ -1544,37 +1909,44 @@ function CourseModal({
             />
           </Field>
 
+        </form>
+
+        {/* Pinned Sticky Footer — always visible above mobile bottom nav */}
+        <div className="shrink-0 border-t border-forest/10 dark:border-white/10 bg-white dark:bg-[#0e1f18] px-5 sm:px-6 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] space-y-2.5">
           {message && (
-            <div className={`flex items-center gap-2 rounded-2xl px-4 py-3 text-sm font-semibold ${
+            <div className={`flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-semibold ${
               message.type === "success"
                 ? "bg-leaf/10 text-leaf"
                 : "bg-red-50 text-red-600 dark:bg-red-950/30 dark:text-red-400"
             }`}>
-              {message.type === "success" && <CheckCircle2 size={16} />}
-              {message.text}
+              {message.type === "success" && <CheckCircle2 size={16} className="shrink-0" />}
+              <span>{message.text}</span>
             </div>
           )}
-
-          <div className="flex flex-wrap gap-3 pt-1">
+          <div className="flex flex-wrap gap-3">
             {extraFooter}
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 rounded-full border border-forest/15 py-3 text-sm font-bold text-forest hover:bg-forest/5 transition dark:border-white/15 dark:text-cream cursor-pointer"
+              className="flex-1 min-w-[110px] rounded-full border border-forest/15 py-3 text-sm font-bold text-forest hover:bg-forest/5 transition dark:border-white/15 dark:text-cream cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
+              form={formId}
               disabled={loading}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-full bg-forest py-3 text-sm font-bold text-white hover:bg-leaf transition disabled:opacity-60 cursor-pointer"
+              className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 rounded-full bg-forest py-3 text-sm font-bold text-white hover:bg-leaf transition disabled:opacity-60 cursor-pointer shadow-md"
             >
               {loading ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}
               {loading ? "Saving…" : submitLabel}
             </button>
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );
+
+  if (!portalReady) return null;
+  return createPortal(modalContent, document.body);
 }

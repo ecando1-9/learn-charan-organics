@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Users, GraduationCap, UserMinus, Sparkles, UserPlus } from "lucide-react";
+import { Search, Users, GraduationCap, UserMinus, Sparkles, UserPlus, Phone, MessageCircle } from "lucide-react";
 import {
   GrantAccessModal,
   type MinimalCourse,
@@ -15,6 +15,7 @@ type Profile = {
   id: string;
   full_name: string | null;
   email: string;
+  phone?: string | null;
   role: string;
   suspended: boolean;
   created_at: string;
@@ -52,9 +53,13 @@ export function StudentsClient({
   const filteredStudents = students.filter((student) => {
     const name = student.full_name?.toLowerCase() ?? "";
     const email = student.email.toLowerCase();
+    const phone = (student.phone || "").toLowerCase();
     const searchLower = search.toLowerCase();
 
-    const matchesSearch = name.includes(searchLower) || email.includes(searchLower);
+    const matchesSearch =
+      name.includes(searchLower) ||
+      email.includes(searchLower) ||
+      phone.includes(searchLower);
 
     if (filter === "enrolled") {
       return matchesSearch && student.enrollment_count > 0;
@@ -108,7 +113,7 @@ export function StudentsClient({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="w-full bg-transparent text-sm outline-none placeholder:text-ink/40 dark:text-cream dark:placeholder:text-cream/40"
-            placeholder="Search students by name or email…"
+            placeholder="Search students by name, email or mobile…"
           />
           {search && (
             <button onClick={() => setSearch("")} className="text-xs text-ink/40 hover:text-ink dark:text-cream/40 dark:hover:text-cream">
@@ -217,6 +222,31 @@ export function StudentsClient({
                   {student.full_name ?? "No name set"}
                 </h2>
                 <p className="text-sm text-ink/60 dark:text-cream/60">{student.email}</p>
+                {student.phone && (() => {
+                  const digits = student.phone.replace(/\D/g, "");
+                  const waDigits = digits.length === 10 ? `91${digits}` : digits;
+                  return (
+                    <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <a
+                        href={`tel:${student.phone}`}
+                        className="inline-flex items-center gap-1 text-forest dark:text-emerald-300 hover:underline"
+                      >
+                        <Phone size={12} className="text-leaf" />
+                        <span>{student.phone}</span>
+                      </a>
+                      {waDigits.length >= 10 && (
+                        <a
+                          href={`https://wa.me/${waDigits}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-full bg-[#008069] hover:bg-[#016B57] text-white px-2 py-0.5 text-[10px] font-semibold transition"
+                        >
+                          <MessageCircle size={10} /> WhatsApp
+                        </a>
+                      )}
+                    </div>
+                  );
+                })()}
                 <p className="text-xs text-ink/45 dark:text-cream/45 mt-0.5">
                   <span className={`font-bold ${student.enrollment_count > 0 ? "text-leaf" : "text-clay"}`}>
                     {student.enrollment_count} course{student.enrollment_count !== 1 ? "s" : ""} active

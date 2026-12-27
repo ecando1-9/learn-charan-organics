@@ -1,12 +1,22 @@
-import type { Metadata } from "next";
 import { CourseFilters } from "@/components/course/course-filters";
 import { Section } from "@/components/ui/section";
+import { JsonLd } from "@/components/seo/json-ld";
 import { getPublishedCourses, getUserEnrolledCourseIds, getUserPendingCourseData } from "@/lib/course-data";
+import { buildBreadcrumbJsonLd, buildCourseListJsonLd, buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "All Courses",
-  description: "Browse organic product making courses by category, language, level and popularity."
-};
+export const metadata = buildPageMetadata({
+  title: "All Organic Product Making Courses",
+  description:
+    "Browse all Charan Organics Academy courses: soap making, soap base making, herbal shampoo, hair oils, skincare, candles, perfumes, incense sticks & detergents in Telugu, Hindi & English.",
+  path: "/courses",
+  keywords: [
+    "charan organics courses list",
+    "soap making course",
+    "herbal shampoo course",
+    "cosmetic formulation courses india",
+    "all courses charan organics",
+  ],
+});
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +73,13 @@ export default async function CoursesPage() {
 
   return (
     <Section className="pt-6 pb-24 sm:pt-10 lg:pt-12">
+      <JsonLd data={buildCourseListJsonLd(courses)} />
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "All Courses", path: "/courses" },
+        ])}
+      />
       <div className="max-w-3xl">
         <p className="text-xs font-bold uppercase tracking-[0.18em] text-leaf">Course Catalog</p>
         <h1 className="mt-1.5 text-2xl font-black text-forest dark:text-cream sm:text-4xl tracking-tight">

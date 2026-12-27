@@ -24,6 +24,7 @@ import {
   FileCheck,
   Sparkles,
   UserPlus,
+  CreditCard,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { approveEnrollment, rejectEnrollment } from "@/app/actions/enrollment";
@@ -53,7 +54,12 @@ export type EnrollmentRequestItem = {
   payment_proof_url: string | null;
   selected_all: boolean;
   requested_at: string;
+  reviewed_at?: string | null;
   admin_note: string | null;
+  payment_gateway?: string | null;
+  gateway_order_id?: string | null;
+  gateway_payment_id?: string | null;
+  gateway_payment_method?: string | null;
   student_name: string;
   student_email: string;
 };
@@ -93,7 +99,9 @@ export function AdminEnrollmentsClient({
   const [courseAccessModalOpen, setCourseAccessModalOpen] = useState(false);
 
   // Filter & Search states
-  const [activeTab, setActiveTab] = useState<"pending" | "active" | "rejected" | "all">("pending");
+  const [activeTab, setActiveTab] = useState<"cashfree" | "pending" | "active" | "rejected" | "all">(
+    () => (initialRequests.some((r) => r.status === "pending") ? "pending" : "cashfree")
+  );
   const [search, setSearch] = useState("");
   const [copiedUtr, setCopiedUtr] = useState<string | null>(null);
 
@@ -121,6 +129,29 @@ export function AdminEnrollmentsClient({
   const pendingRequests = useMemo(() => requests.filter((r) => r.status === "pending"), [requests]);
   const approvedRequests = useMemo(() => requests.filter((r) => r.status === "approved" || r.status === "active"), [requests]);
   const rejectedRequests = useMemo(() => requests.filter((r) => r.status === "rejected"), [requests]);
+  const cashfreeEnrollments = useMemo(
+    () =>
+      approvedRequests.filter(
+        (r) =>
+          r.payment_gateway === "cashfree" ||
+          (typeof r.upi_id === "string" && r.upi_id.toLowerCase().includes("cashfree"))
+      ),
+    [approvedRequests]
+  );
+  const filteredCashfree = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    return cashfreeEnrollments.filter((r) => {
+      if (!q) return true;
+      return (
+        r.student_name.toLowerCase().includes(q) ||
+        r.student_email.toLowerCase().includes(q) ||
+        r.course_title.toLowerCase().includes(q) ||
+        (r.gateway_order_id && r.gateway_order_id.toLowerCase().includes(q)) ||
+        (r.gateway_payment_id && r.gateway_payment_id.toLowerCase().includes(q)) ||
+        (r.utr_number && r.utr_number.toLowerCase().includes(q))
+      );
+    });
+  }, [cashfreeEnrollments, search]);
 
   const totalRevenue = useMemo(() => {
     return activeStudents.reduce((sum, s) => sum + s.total_paid_inr, 0);
@@ -322,28 +353,71 @@ export function AdminEnrollmentsClient({
         </div>
       </div>
 
-      {/* â”€â”€ Search Bar & Navigation Tabs â”€â”€ */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-        {/* Search */}
-        <label className="flex flex-1 max-w-md items-center gap-3 rounded-full bg-white px-4 py-3 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
-          <Search size={18} className="text-ink/40 dark:text-cream/40 shrink-0" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full bg-transparent text-sm outline-none placeholder:text-ink/40 dark:text-cream dark:placeholder:text-cream/40"
-            placeholder="Search by student, course, UTR, or UPI..."
-          />
-          {search && (
+      {/* Recent Auto-Verified Cashfree Enrollments Highlight Card */}
+      {cashfreeEnrollments.length > 0 && activeTab !== "cashfree" && (
+        <div className="rounded-[2rem] bg-emerald-500/[0.06] border border-emerald-500/25 p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="grid size-8 place-items-center rounded-xl bg-emerald-600 text-white">
+                <CreditCard size={15} />
+              </span>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-forest dark:text-cream">
+                  Recent Cashfree Enrollments ({cashfreeEnrollments.length})
+                </h2>
+                <p className="text-[11px] text-ink/60 dark:text-cream/60">
+                  Auto-verified online payments &mdash; access unlocked instantly.
+                </p>
+              </div>
+            </div>
             <button
-              onClick={() => setSearch("")}
-              className="text-xs font-bold text-ink/40 hover:text-ink dark:text-cream/40 dark:hover:text-cream"
+              type="button"
+              onClick={() => setActiveTab("cashfree")}
+              className="text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
             >
-              Clear
+              View all Cashfree &rarr;
             </button>
-          )}
-        </label>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {cashfreeEnrollments.slice(0, 3).map((cf) => (
+              <div
+                key={cf.id}
+                className="rounded-2xl bg-white dark:bg-white/5 border border-emerald-500/20 p-3.5 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-black text-forest dark:text-cream truncate">
+                      {cf.student_name}
+                    </p>
+                    <p className="text-[11px] text-ink/55 dark:text-cream/55 truncate">
+                      {cf.student_email}
+                    </p>
+                  </div>
+                  <span className="text-xs font-black text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-full shrink-0">
+                    {formatCurrency(cf.amount_inr)}
+                  </span>
+                </div>
+                <p className="text-[11px] font-semibold text-forest/80 dark:text-cream/80 truncate">
+                  {cf.course_title}
+                </p>
+                <div className="flex items-center justify-between gap-2 text-[10px] text-ink/50 dark:text-cream/50 font-mono">
+                  <span className="truncate">{cf.gateway_order_id || cf.utr_number || "Cashfree PG"}</span>
+                  <span className="shrink-0 font-sans">
+                    {new Date(cf.reviewed_at || cf.requested_at).toLocaleDateString("en-IN", {
+                      timeZone: "Asia/Kolkata",
+                      day: "numeric",
+                      month: "short",
+                    })}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
-        {/* Action Buttons: Create Student Account, Manage by Course & Manual Grant */}
+      {/* Clean 2-Row Toolbar: Actions row + Search & Tabs row */}
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -381,50 +455,184 @@ export function AdminEnrollmentsClient({
           </button>
         </div>
 
-        {/* View Tabs */}
-        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl sm:rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full lg:w-auto">
-          <button
-            onClick={() => setActiveTab("pending")}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              activeTab === "pending"
-                ? "bg-amber-500 text-white shadow-xs"
-                : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
-            }`}
-          >
-            Pending Verification ({pendingRequests.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("active")}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              activeTab === "active"
-                ? "bg-forest text-white shadow-xs"
-                : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
-            }`}
-          >
-            Active Students ({activeStudents.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("rejected")}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              activeTab === "rejected"
-                ? "bg-red-500 text-white shadow-xs"
-                : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
-            }`}
-          >
-            Rejected ({rejectedRequests.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("all")}
-            className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-              activeTab === "all"
-                ? "bg-forest text-white shadow-xs"
-                : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
-            }`}
-          >
-            All Activity ({requests.length})
-          </button>
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <label className="flex flex-1 max-w-md items-center gap-3 rounded-full bg-white px-4 py-2.5 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10">
+            <Search size={16} className="text-ink/40 dark:text-cream/40 shrink-0" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full bg-transparent text-sm outline-none placeholder:text-ink/40 dark:text-cream dark:placeholder:text-cream/40"
+              placeholder="Search student, course, Order ID, UTR..."
+            />
+            {search && (
+              <button
+                onClick={() => setSearch("")}
+                className="text-xs font-bold text-ink/40 hover:text-ink dark:text-cream/40 dark:hover:text-cream"
+              >
+                Clear
+              </button>
+            )}
+          </label>
+
+          {/* View Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-2xl sm:rounded-full bg-white p-1 shadow-soft dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full lg:w-auto">
+            <button
+              onClick={() => setActiveTab("cashfree")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "cashfree"
+                  ? "bg-emerald-600 text-white shadow-xs"
+                  : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
+              }`}
+            >
+              Cashfree PG ({cashfreeEnrollments.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("pending")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "pending"
+                  ? "bg-amber-500 text-white shadow-xs"
+                  : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
+              }`}
+            >
+              Pending ({pendingRequests.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("active")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "active"
+                  ? "bg-forest text-white shadow-xs"
+                  : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
+              }`}
+            >
+              Active Students ({activeStudents.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("rejected")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "rejected"
+                  ? "bg-red-500 text-white shadow-xs"
+                  : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
+              }`}
+            >
+              Rejected ({rejectedRequests.length})
+            </button>
+            <button
+              onClick={() => setActiveTab("all")}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                activeTab === "all"
+                  ? "bg-forest text-white shadow-xs"
+                  : "text-ink/70 hover:text-forest dark:text-cream/70 dark:hover:text-cream"
+              }`}
+            >
+              All ({requests.length})
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* ── TAB: CASHFREE PG AUTO-VERIFIED ENROLLMENTS ── */}
+      {(activeTab === "cashfree" || activeTab === "all") && (
+        <div className="space-y-3">
+          {activeTab === "all" && (
+            <h3 className="text-sm font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              Cashfree PG Enrollments ({filteredCashfree.length})
+            </h3>
+          )}
+          {filteredCashfree.length === 0 ? (
+            <div className="rounded-[2rem] bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 p-8 text-center">
+              <CreditCard size={28} className="mx-auto text-emerald-500/50 mb-2" />
+              <p className="text-sm font-bold text-forest dark:text-cream">
+                No Cashfree enrollments match your search.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              {filteredCashfree.map((cf) => {
+                const paidAt = new Date(cf.reviewed_at || cf.requested_at).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  day: "numeric",
+                  month: "short",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                });
+                return (
+                  <div
+                    key={cf.id}
+                    className="rounded-3xl bg-white dark:bg-white/5 border border-emerald-500/25 p-4 sm:p-5 shadow-soft flex flex-col md:flex-row md:items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1.5 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 px-2.5 py-0.5 text-[10px] font-black uppercase">
+                          <CheckCircle2 size={11} /> Auto-Verified · {cf.gateway_payment_method || "Cashfree PG"}
+                        </span>
+                        <span className="text-[11px] text-ink/50 dark:text-cream/50">{paidAt} IST</span>
+                      </div>
+
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span className="text-sm sm:text-base font-black text-forest dark:text-cream">
+                          {cf.student_name}
+                        </span>
+                        <span className="text-xs text-ink/55 dark:text-cream/55">
+                          {cf.student_email}
+                        </span>
+                      </div>
+
+                      <p className="text-xs sm:text-sm font-bold text-leaf dark:text-emerald-400">
+                        {cf.course_title}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink/60 dark:text-cream/60 font-mono">
+                        {cf.gateway_order_id && (
+                          <button
+                            type="button"
+                            onClick={() => copyToClipboard(cf.gateway_order_id!)}
+                            className="inline-flex items-center gap-1 bg-linen dark:bg-white/10 px-2 py-0.5 rounded-md hover:bg-forest/10 cursor-pointer"
+                            title="Copy Cashfree Order ID"
+                          >
+                            <span>Order: {cf.gateway_order_id}</span>
+                            {copiedUtr === cf.gateway_order_id ? <Check size={11} className="text-emerald-600" /> : <Copy size={11} />}
+                          </button>
+                        )}
+                        {cf.gateway_payment_id && (
+                          <span className="bg-linen dark:bg-white/10 px-2 py-0.5 rounded-md">
+                            Payment ID: {cf.gateway_payment_id}
+                          </span>
+                        )}
+                        {cf.utr_number && cf.utr_number !== cf.gateway_order_id && (
+                          <span className="bg-linen dark:bg-white/10 px-2 py-0.5 rounded-md">
+                            Ref/UTR: {cf.utr_number}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex md:flex-col items-center md:items-end justify-between gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-forest/10 dark:border-white/10">
+                      <div className="text-left md:text-right">
+                        <span className="text-[10px] uppercase tracking-wider font-bold text-ink/45 dark:text-cream/45 block">
+                          Paid Snapshot
+                        </span>
+                        <span className="text-xl font-black text-forest dark:text-cream">
+                          {formatCurrency(cf.amount_inr)}
+                        </span>
+                      </div>
+                      {cf.user_id && (
+                        <Link
+                          href={`/admin/students/${cf.user_id}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-forest/15 dark:border-white/15 px-3.5 py-1.5 text-xs font-bold text-forest dark:text-cream hover:bg-forest hover:text-white transition"
+                        >
+                          <span>View Student</span>
+                          <ExternalLink size={12} />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
           TAB 1: PENDING VERIFICATION REQUESTS

@@ -277,27 +277,27 @@ export function CertificateModal({
           <div className="absolute bottom-5 left-5 size-7 sm:size-9 border-b-4 border-l-4 border-[#c5a059]" />
           <div className="absolute bottom-5 right-5 size-7 sm:size-9 border-b-4 border-r-4 border-[#c5a059]" />
 
-          {/* ── HEADER WITH OFFICIAL CHARAN ORGANICS LOGO ── */}
-          <div className="relative z-10 text-center space-y-1 sm:space-y-1.5 pt-1 sm:pt-2">
-            <div className="flex items-center justify-center gap-3">
-              <div className="relative grid size-12 sm:size-14 place-items-center rounded-full bg-white p-1 shadow-md border border-[#c5a059]/40 ring-2 ring-[#c5a059]/30 shrink-0">
-                <img
-                  src={BRAND_LOGO_SRC}
-                  alt="Charan Organics Official Logo"
-                  className="size-full object-contain"
-                />
+          {/* ── TOP-LEFT OFFICIAL CHARAN ORGANICS LOGO ── */}
+          <div className="absolute top-7 left-7 sm:top-9 sm:left-9 z-20 grid size-14 sm:size-16 md:size-20 place-items-center rounded-full bg-white p-1.5 shadow-md border border-[#c5a059]/45 ring-2 ring-[#c5a059]/30 shrink-0">
+            <img
+              src={BRAND_LOGO_SRC}
+              alt="Charan Organics Official Logo"
+              className="size-full object-contain"
+            />
+          </div>
+
+          {/* ── HEADER ── */}
+          <div className="relative z-10 text-center space-y-1 sm:space-y-1.5 pt-1 sm:pt-2 px-16 sm:px-20">
+            <div className="text-center">
+              <div className="text-[11px] sm:text-xs font-black uppercase tracking-[0.3em] text-[#0e3827]">
+                <span>Charan Organics Academy</span>
               </div>
-              <div className="text-left">
-                <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-black uppercase tracking-[0.3em] text-[#0e3827]">
-                  <span>Charan Organics Academy</span>
-                </div>
-                <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.2em] text-[#854d0e]">
-                  Faculty of Botanical Arts & Organic Cosmetic Formulation
-                </p>
-                <p className="text-[8px] font-medium text-[#0e3827]/60 tracking-wider">
-                  Accredited Formulation Registry • Government Registered Trademark
-                </p>
-              </div>
+              <p className="text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.2em] text-[#854d0e]">
+                Faculty of Botanical Arts & Organic Cosmetic Formulation
+              </p>
+              <p className="text-[8px] font-medium text-[#0e3827]/60 tracking-wider">
+                Accredited Formulation Registry • Government Registered Trademark
+              </p>
             </div>
 
             <div className="pt-1 sm:pt-2">

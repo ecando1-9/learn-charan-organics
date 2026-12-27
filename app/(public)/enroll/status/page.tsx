@@ -8,9 +8,14 @@ import {
 } from "@/components/course/cashfree-status-view";
 
 export const metadata: Metadata = {
-  title: "Payment Status | Charan Organics Academy",
+  title: "Payment Status",
   description:
     "Server-verified Cashfree payment status, unlocked courses, and WhatsApp group access.",
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false },
+  },
 };
 
 export const dynamic = "force-dynamic";

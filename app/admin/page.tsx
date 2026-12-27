@@ -1,9 +1,28 @@
 import { Activity, BookOpen, Clock, IndianRupee, TrendingUp, Users, ShieldAlert, Sparkles, Youtube } from "lucide-react";
-import { EnrollmentChart, RevenueChart } from "@/components/admin/admin-charts";
+import { EnrollmentChart, RevenueChart, type ChartDataPoint } from "@/components/admin/admin-charts";
 import { AdminConfigNotice } from "@/components/admin/admin-config-notice";
 import { createAdminClient, getAdminClientConfigError } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
+
+function toIstMonthKey(dateOrIso: Date | string): string {
+  try {
+    const d = typeof dateOrIso === "string" ? new Date(dateOrIso) : dateOrIso;
+    return d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
+  } catch {
+    return "";
+  }
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  if (!y || !m) return monthKey;
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString("en-IN", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC",
+  });
+}
 
 export default async function AdminPage() {
   const adminConfigError = getAdminClientConfigError();
@@ -14,13 +33,13 @@ export default async function AdminPage() {
   const admin = createAdminClient();
 
   const [
-    { data: requestUsers },
+    { data: requestRows },
     { count: courseCount },
     { data: enrollmentRows },
     { data: watchLogs },
     { data: recentLogs }
   ] = await Promise.all([
-    admin.from("lms_enrollment_requests").select("user_id"),
+    admin.from("lms_enrollment_requests").select("user_id, status, amount_inr, requested_at, reviewed_at"),
     admin.from("lms_courses").select("id", { count: "exact", head: true }),
     admin.from("lms_enrollments").select("user_id, status"),
     admin.from("lms_video_watch_logs").select("watch_duration_seconds, video_type"),
@@ -28,7 +47,7 @@ export default async function AdminPage() {
   ]);
 
   const lmsStudentIds = new Set([
-    ...(requestUsers ?? []).map((r: any) => r.user_id),
+    ...(requestRows ?? []).map((r: any) => r.user_id),
     ...(enrollmentRows ?? []).map((e: any) => e.user_id),
   ].filter(Boolean));
   const activeLearnerIds = new Set(
@@ -37,6 +56,33 @@ export default async function AdminPage() {
       .map((e: any) => e.user_id)
       .filter(Boolean)
   );
+
+  // Build real chronological monthly Revenue & Enrollment analytics (IST)
+  const now = new Date();
+  const monthlyBucket = new Map<string, { revenue: number; enrollments: number }>();
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 15));
+    monthlyBucket.set(toIstMonthKey(d), { revenue: 0, enrollments: 0 });
+  }
+  (requestRows ?? [])
+    .filter((r: any) => r.status === "approved" || r.status === "active")
+    .forEach((r: any) => {
+      const iso = r.reviewed_at || r.requested_at;
+      if (!iso) return;
+      const key = toIstMonthKey(iso);
+      if (!key) return;
+      const cur = monthlyBucket.get(key) || { revenue: 0, enrollments: 0 };
+      cur.revenue += Number(r.amount_inr) || 0;
+      cur.enrollments += 1;
+      monthlyBucket.set(key, cur);
+    });
+  const chartData: ChartDataPoint[] = Array.from(monthlyBucket.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, val]) => ({
+      month: formatMonthLabel(key),
+      revenue: Math.round(val.revenue),
+      enrollments: val.enrollments,
+    }));
 
   let totalWatchSeconds = 0;
   let bunnySeconds = 0;
@@ -76,12 +122,22 @@ export default async function AdminPage() {
 
       <div className="grid gap-6 xl:grid-cols-2">
         <section className="rounded-[2rem] bg-white p-5 shadow-soft dark:bg-white/5">
-          <h2 className="text-xl font-black text-forest dark:text-cream">Revenue analytics</h2>
-          <RevenueChart />
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xl font-black text-forest dark:text-cream">Revenue analytics</h2>
+            <a href="/admin/revenue" className="text-xs font-bold text-leaf hover:underline">
+              Full Report →
+            </a>
+          </div>
+          <RevenueChart data={chartData} />
         </section>
         <section className="rounded-[2rem] bg-white p-5 shadow-soft dark:bg-white/5">
-          <h2 className="text-xl font-black text-forest dark:text-cream">Enrollment analytics</h2>
-          <EnrollmentChart />
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xl font-black text-forest dark:text-cream">Enrollment analytics</h2>
+            <a href="/admin/enrollments" className="text-xs font-bold text-leaf hover:underline">
+              View All →
+            </a>
+          </div>
+          <EnrollmentChart data={chartData} />
         </section>
       </div>
 
@@ -111,7 +167,7 @@ export default async function AdminPage() {
                   </span>
                 </div>
                 <span className="text-xs text-ink/50 dark:text-cream/50">
-                  {new Date(log.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {new Date(log.created_at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" })}
                 </span>
               </div>
             ))

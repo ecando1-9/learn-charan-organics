@@ -23,13 +23,43 @@ import { makeSavedPdfKey } from "@/lib/saved-pdfs-keys";
 import { PAYMENT_CONFIG } from "@/lib/payment-config";
 import { getCourseWhatsappLinkFallback } from "@/lib/course-whatsapp";
 import { getActiveCashfreeExpiryIso } from "@/lib/enrollment-amounts";
+import { JsonLd } from "@/components/seo/json-ld";
+import {
+  buildBreadcrumbJsonLd,
+  buildCourseJsonLd,
+  buildPageMetadata,
+} from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   const course = await getCourseBySlug(slug);
-  return { title: course?.title ?? "Course", description: course?.description };
+  if (!course) {
+    return buildPageMetadata({
+      title: "Course Not Found",
+      description: "The requested course could not be found on Charan Organics Academy.",
+      path: `/courses/${slug}`,
+      noIndex: true,
+    });
+  }
+
+  const image = course.thumbnail?.startsWith("http") ? course.thumbnail : undefined;
+  return buildPageMetadata({
+    title: `${course.title} (${course.language || "Online"} Course)`,
+    description:
+      course.description ||
+      `Learn ${course.title} step-by-step online with Charan Organics Academy. Practical formulation guide, video lessons & verified certificate.`,
+    path: `/courses/${course.slug}`,
+    image,
+    keywords: [
+      course.title.toLowerCase(),
+      `${course.title.toLowerCase()} course`,
+      `${course.category.toLowerCase()} course`,
+      `${course.category.toLowerCase()} making`,
+      course.language ? `${course.title.toLowerCase()} ${course.language.toLowerCase()}` : "organic formulation course",
+    ],
+  });
 }
 
 export default async function CourseDetailPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -132,6 +162,10 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
   }
 
   const isUpcomingLocked = Boolean(course.isUpcoming && isLaunchDateInFutureIST(course.launchDate) && !isAdmin);
+  // Hide draft/unpublished courses from non-enrolled public visitors (admins & enrolled students can still view)
+  if (dbCourse && dbCourse.published === false && !isAdmin && !isEnrolled) {
+    notFound();
+  }
   const hasAccess = (isEnrolled && !isUpcomingLocked) || isFree || isAdmin;
   // Strictly expose WhatsApp group link ONLY to enrolled students (or admins)
   const privateWhatsappGroupLink =
@@ -149,6 +183,14 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
 
   return (
     <>
+      <JsonLd data={buildCourseJsonLd(course)} />
+      <JsonLd
+        data={buildBreadcrumbJsonLd([
+          { name: "Home", path: "/" },
+          { name: "All Courses", path: "/courses" },
+          { name: course.title, path: `/courses/${course.slug}` },
+        ])}
+      />
       {/* ── Hero Banner ── */}
       <section className="bg-forest text-cream">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[1fr_380px] lg:px-8">

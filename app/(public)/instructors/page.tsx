@@ -12,6 +12,19 @@ import {
 } from "lucide-react";
 import { Section } from "@/components/ui/section";
 import { Button } from "@/components/ui/button";
+import { buildPageMetadata } from "@/lib/seo";
+
+export const metadata = buildPageMetadata({
+  title: "Instructors & Master Formulators",
+  description:
+    "Meet the faculty behind Charan Organics Academy: Ayurvedic formulators, cosmetic chemists, GMP consultants, and master artisan soapmakers.",
+  path: "/instructors",
+  keywords: [
+    "charan organics instructors",
+    "cosmetic formulation mentors india",
+    "ayurvedic formulation faculty",
+  ],
+});
 
 type Instructor = {
   name: string;

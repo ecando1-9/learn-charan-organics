@@ -1,12 +1,19 @@
-import { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft, MessageSquareHeart, Star, Sparkles, CheckCircle2 } from "lucide-react";
 import { getTestimonialReviews } from "@/app/actions/testimonials";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Student Reviews & Formulations | Learn Charan Organics Academy",
-  description: "Browse verified student feedback, real formulation pictures, and success stories from our makers.",
-};
+export const metadata = buildPageMetadata({
+  title: "Student Reviews & Formulations",
+  description:
+    "Browse verified student reviews, real soap & cosmetic formulation photos, and success stories from Charan Organics Academy learners across India.",
+  path: "/testimonials",
+  keywords: [
+    "charan organics reviews",
+    "charan organics academy testimonials",
+    "soap making course reviews india",
+  ],
+});
 
 export const dynamic = "force-dynamic";
 
@@ -102,7 +109,7 @@ export default async function TestimonialsPage() {
                               key={imgIdx}
                               href={img.url}
                               target="_blank"
-                              rel="noopener noreferrer"
+                              rel="ugc noopener noreferrer"
                               className="size-16 rounded-xl overflow-hidden border border-linen shrink-0 hover:scale-105 transition"
                             >
                               {/* eslint-disable-next-line @next/next/no-img-element */}

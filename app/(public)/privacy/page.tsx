@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { ShieldCheck, Lock, Eye, Database, Sparkles } from "lucide-react";
 import { Section } from "@/components/ui/section";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "Privacy Policy | Charan Organics Academy",
-  description: "Privacy policy, student data security, encryption protocols, and data protection practices of Charan Organics Academy.",
-};
+export const metadata = buildPageMetadata({
+  title: "Privacy Policy",
+  description:
+    "Privacy policy, student data security, encryption protocols, and data protection practices of Charan Organics Academy.",
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   return (

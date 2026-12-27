@@ -2,7 +2,7 @@ import { AdminConfigNotice } from "@/components/admin/admin-config-notice";
 import { createAdminClient, getAdminClientConfigError } from "@/lib/supabase/admin";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Mail, Calendar } from "lucide-react";
+import { ArrowLeft, Mail, Calendar, Phone, MessageCircle } from "lucide-react";
 import { StudentEnrollmentsManager } from "@/components/admin/student-enrollments-manager";
 import {
   allocateCourseAmounts,
@@ -25,16 +25,33 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
   const { id } = await props.params;
   const admin = createAdminClient();
 
-  // Fetch the profile
-  const { data: profile, error: profileError } = await admin
-    .from("lms_profiles")
-    .select("id, full_name, email, role, suspended, created_at")
-    .eq("id", id)
-    .single();
+  // Fetch the profile & auth phone metadata
+  const [{ data: profile, error: profileError }, authUserRes] = await Promise.all([
+    admin
+      .from("lms_profiles")
+      .select("id, full_name, email, role, suspended, created_at")
+      .eq("id", id)
+      .single(),
+    admin.auth.admin.getUserById(id).catch(() => ({ data: { user: null as any } })),
+  ]);
 
   if (profileError || !profile) {
     notFound();
   }
+
+  const rawStudentPhone =
+    authUserRes?.data?.user?.user_metadata?.phone ||
+    authUserRes?.data?.user?.user_metadata?.mobile ||
+    authUserRes?.data?.user?.user_metadata?.whatsapp ||
+    authUserRes?.data?.user?.phone ||
+    "";
+  const studentPhone = String(rawStudentPhone).trim() || null;
+  const studentWaDigits = studentPhone
+    ? (() => {
+        const d = studentPhone.replace(/\D/g, "");
+        return d.length === 10 ? `91${d}` : d;
+      })()
+    : "";
 
   // 1. Fetch active enrollments directly
   const { data: rawEnrollments } = await admin
@@ -145,6 +162,27 @@ export default async function StudentDetailPage(props: { params: Promise<{ id: s
                 <Mail size={14} />
                 {profile.email}
               </span>
+              {studentPhone && (
+                <span className="flex items-center gap-2">
+                  <a
+                    href={`tel:${studentPhone}`}
+                    className="flex items-center gap-1.5 font-semibold text-forest dark:text-emerald-300 hover:underline"
+                  >
+                    <Phone size={14} className="text-leaf" />
+                    {studentPhone}
+                  </a>
+                  {studentWaDigits.length >= 10 && (
+                    <a
+                      href={`https://wa.me/${studentWaDigits}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-full bg-[#008069] hover:bg-[#016B57] text-white px-2.5 py-0.5 text-[11px] font-semibold transition"
+                    >
+                      <MessageCircle size={11} /> WhatsApp
+                    </a>
+                  )}
+                </span>
+              )}
               <span className="flex items-center gap-1.5">
                 <Calendar size={14} />
                 Joined {joinedDate}

@@ -1,9 +1,18 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { getMyGroups } from "@/app/actions/community";
 import { GroupSidebar } from "@/components/community/group-sidebar";
 import { ChatAreaWrapper } from "@/components/community/chat-area-wrapper";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false },
+  },
+};
 
 export default async function CommunityLayout({
   children,

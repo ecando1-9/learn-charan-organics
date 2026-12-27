@@ -1,4 +1,13 @@
+import type { Metadata } from "next";
 import { SiteHeader } from "@/components/layout/site-header";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false },
+  },
+};
 
 export default function LearnLayout({ children }: { children: React.ReactNode }) {
   return (

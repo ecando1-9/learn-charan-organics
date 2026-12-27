@@ -260,7 +260,7 @@ export default function FaqPage() {
             <a
               href="https://wa.me/918985482084"
               target="_blank"
-              rel="noopener noreferrer"
+              rel="nofollow noopener noreferrer"
               className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-6 py-3 text-xs font-black text-white hover:bg-emerald-500 shadow-md transition"
             >
               <MessageCircle size={16} /> WhatsApp Chat

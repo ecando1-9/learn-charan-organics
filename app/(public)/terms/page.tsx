@@ -1,11 +1,14 @@
 import Link from "next/link";
 import { ShieldCheck, Scale, FileText, AlertCircle, Sparkles } from "lucide-react";
 import { Section } from "@/components/ui/section";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata = {
-  title: "Terms and Conditions | Charan Organics Academy",
-  description: "Terms of service, course enrollment rules, intellectual property protection, and refund policies of Charan Organics Academy.",
-};
+export const metadata = buildPageMetadata({
+  title: "Terms & Conditions",
+  description:
+    "Terms of service, course enrollment rules, intellectual property protection, and refund policies of Charan Organics Academy.",
+  path: "/terms",
+});
 
 export default function TermsPage() {
   return (

@@ -142,7 +142,7 @@ export function AboutAcademySection({ showFullDetails = true }: { showFullDetail
               <a
                 href="https://www.instagram.com/charan_organics_cosmetics/"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener noreferrer me"
                 className="flex items-center justify-between p-4 rounded-2xl bg-gradient-to-r from-pink-500/10 via-purple-500/10 to-indigo-500/10 border border-pink-500/20 hover:border-pink-500/40 transition group"
               >
                 <div className="flex items-center gap-3">
@@ -160,7 +160,7 @@ export function AboutAcademySection({ showFullDetails = true }: { showFullDetail
               <a
                 href="https://youtube.com/@charanorganicsoapsvlogs?si=B2L-khPUbmEIjsyn"
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="noopener noreferrer me"
                 className="flex items-center justify-between p-4 rounded-2xl bg-red-500/10 border border-red-500/20 hover:border-red-500/40 transition group"
               >
                 <div className="flex items-center gap-3">

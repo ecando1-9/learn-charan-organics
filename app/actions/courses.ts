@@ -18,26 +18,40 @@ async function requireAdmin() {
   return { admin: createAdminClient() };
 }
 
+export async function revalidateCourseCaches(slug?: string) {
+  try {
+    revalidateTag("courses");
+    revalidatePath("/admin/courses");
+    revalidatePath("/admin/upcoming-courses");
+    revalidatePath("/courses");
+    revalidatePath("/courses/[slug]", "page");
+    if (slug) revalidatePath(`/courses/${slug}`);
+    revalidatePath("/dashboard");
+    revalidatePath("/dashboard/courses");
+    revalidatePath("/dashboard/certificates");
+    revalidatePath("/");
+    return { success: true };
+  } catch (err: any) {
+    return { error: err?.message || "Failed to revalidate caches" };
+  }
+}
+
 export async function toggleCourseVisibility(courseId: string, published: boolean) {
   try {
     const check = await requireAdmin();
     if ("error" in check) return { error: check.error };
     const { admin } = check;
 
-    const { error } = await admin
+    const { data: updated, error } = await admin
       .from("lms_courses")
       .update({ published, updated_at: new Date().toISOString() })
-      .eq("id", courseId);
+      .eq("id", courseId)
+      .select("slug")
+      .maybeSingle();
 
     if (error) return { error: error.message };
 
-    revalidateTag("courses");
-    revalidatePath("/admin/courses");
-    revalidatePath("/courses");
-    revalidatePath("/dashboard");
-    revalidatePath("/dashboard/courses");
-    revalidatePath("/dashboard/certificates");
-    revalidatePath("/");
+    await revalidateCourseCaches(updated?.slug);
     return { success: true };
   } catch (err: any) {
     return { error: err.message || "Failed to update course visibility" };

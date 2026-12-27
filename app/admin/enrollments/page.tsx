@@ -35,69 +35,63 @@ export default async function AdminEnrollmentsPage() {
     console.warn("[AdminEnrollmentsPage] Auto-sync auth users notice:", syncErr);
   }
 
-  // 1. Fetch all enrollment requests directly via admin client
-  const { data: rawRequests } = await admin
-    .from("lms_enrollment_requests")
-    .select("*")
-    .order("requested_at", { ascending: false });
+  // 1. Fetch all primary datasets in parallel (eliminates sequential round trips)
+  const [
+    { data: rawRequests },
+    { data: rawActiveEnrollments },
+    { data: rawAllCourses },
+    { data: rawAllProfiles },
+    { data: rawPreEnrollments },
+  ] = await Promise.all([
+    admin
+      .from("lms_enrollment_requests")
+      .select("*")
+      .order("requested_at", { ascending: false }),
+    admin
+      .from("lms_enrollments")
+      .select("*")
+      .order("enrolled_at", { ascending: false }),
+    admin
+      .from("lms_courses")
+      .select("id, title, price_inr, slug, is_free")
+      .order("sort_order", { ascending: true }),
+    admin
+      .from("lms_profiles")
+      .select("id, full_name, email")
+      .order("created_at", { ascending: false }),
+    admin
+      .from("lms_pre_enrollments")
+      .select("*")
+      .eq("status", "pending")
+      .order("created_at", { ascending: false }),
+  ]);
 
   const requestItems = rawRequests ?? [];
-
-  // 2. Fetch enrollments table (select * to include expires_at when migrated)
-  const { data: rawActiveEnrollments } = await admin
-    .from("lms_enrollments")
-    .select("*")
-    .order("enrolled_at", { ascending: false });
-
   const activeItems = rawActiveEnrollments ?? [];
 
-  // 3. Fetch courses map for requests and active enrollments
-  const requestCourseIds = requestItems.flatMap((r: any) => r.course_ids ?? []);
-  const activeCourseIds = activeItems.map((a: any) => a.course_id);
-  const courseIds = Array.from(new Set([...requestCourseIds, ...activeCourseIds].filter(Boolean)));
+  // 2. Build course & profile lookup maps in memory (zero extra DB calls!)
   const courseMap = new Map<string, { title: string; price_inr: number }>();
-  if (courseIds.length > 0) {
-    const { data: courses } = await admin
-      .from("lms_courses")
-      .select("id, title, price_inr")
-      .in("id", courseIds);
-    (courses ?? []).forEach((c: any) => {
-      courseMap.set(c.id, { title: c.title, price_inr: Number(c.price_inr) || 0 });
-    });
-  }
+  (rawAllCourses ?? []).forEach((c: any) => {
+    courseMap.set(c.id, { title: c.title, price_inr: Number(c.price_inr) || 0 });
+  });
 
   const coursePriceMap = new Map(
     Array.from(courseMap.entries()).map(([id, course]) => [id, course.price_inr])
   );
 
-  // 4. Collect all unique user IDs across requests and active enrollments
-  const allUserIds = Array.from(
-    new Set([
-      ...requestItems.map((r: any) => r.user_id),
-      ...activeItems.map((a: any) => a.user_id),
-    ].filter(Boolean))
-  );
-
   const profileMap = new Map<string, { full_name: string | null; email: string }>();
-  if (allUserIds.length > 0) {
-    const { data: profiles } = await admin
-      .from("lms_profiles")
-      .select("id, full_name, email")
-      .in("id", allUserIds);
-
-    (profiles ?? []).forEach((p: any) => {
-      let name = p.full_name?.trim();
-      if (!name || name.toLowerCase() === "student") {
-        if (p.email && p.email.includes("@")) {
-          const handle = p.email.split("@")[0];
-          name = handle.charAt(0).toUpperCase() + handle.slice(1);
-        } else {
-          name = `Student ${p.id.slice(0, 4)}`;
-        }
+  (rawAllProfiles ?? []).forEach((p: any) => {
+    let name = p.full_name?.trim();
+    if (!name || name.toLowerCase() === "student") {
+      if (p.email && p.email.includes("@")) {
+        const handle = p.email.split("@")[0];
+        name = handle.charAt(0).toUpperCase() + handle.slice(1);
+      } else {
+        name = `Student ${p.id.slice(0, 4)}`;
       }
-      profileMap.set(p.id, { full_name: name, email: p.email });
-    });
-  }
+    }
+    profileMap.set(p.id, { full_name: name, email: p.email });
+  });
 
   // 5. Build clean request objects (exclude abandoned unpaid Cashfree orders from manual verification queue)
   const requests: EnrollmentRequestItem[] = requestItems
@@ -130,7 +124,12 @@ export default async function AdminEnrollmentsPage() {
       payment_proof_url: r.payment_proof_url ?? null,
       selected_all: Boolean(r.selected_all),
       requested_at: r.requested_at || new Date().toISOString(),
+      reviewed_at: r.reviewed_at || null,
       admin_note: r.admin_note ?? null,
+      payment_gateway: r.payment_gateway ?? null,
+      gateway_order_id: r.gateway_order_id ?? null,
+      gateway_payment_id: r.gateway_payment_id ?? null,
+      gateway_payment_method: r.gateway_payment_method ?? null,
       student_name: prof?.full_name || "Student",
       student_email: prof?.email || "Unknown Email",
     };
@@ -224,24 +223,7 @@ export default async function AdminEnrollmentsPage() {
     };
   });
 
-  // 7. Fetch all published/active courses and all registered students for manual access modal
-  const [{ data: rawAllCourses }, { data: rawAllProfiles }, { data: rawPreEnrollments }] =
-    await Promise.all([
-      admin
-        .from("lms_courses")
-        .select("id, title, price_inr, slug, is_free")
-        .order("sort_order", { ascending: true }),
-      admin
-        .from("lms_profiles")
-        .select("id, full_name, email")
-        .order("created_at", { ascending: false }),
-      admin
-        .from("lms_pre_enrollments")
-        .select("*")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false }),
-    ]);
-
+  // 7. Map preloaded courses/profiles/pre-enrollments for manual access modal
   const allAvailableCourses = (rawAllCourses ?? []).map((c: any) => ({
     id: c.id,
     title: c.title,
@@ -277,7 +259,7 @@ export default async function AdminEnrollmentsPage() {
           Enrollment Requests & Active Students
         </h1>
         <p className="mt-1 text-sm text-ink/60 dark:text-cream/60">
-          Review manual UPI payment submissions, verify transaction UTR reference numbers, and manage active student course access.
+          Track real-time Cashfree auto-verified enrollments, manage active student access, and handle any pending legacy requests.
         </p>
       </div>
 
