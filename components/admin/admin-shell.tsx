@@ -12,6 +12,7 @@ import {
 import { BrandLogo } from "@/components/brand-logo";
 import { LogoutButton } from "@/components/logout-button";
 import { NotificationsPopover } from "@/components/notifications-popover";
+import { BunnyUploadProvider } from "@/components/admin/bunny-upload-context";
 import { cn } from "@/lib/utils";
 
 const logoUrl = "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
@@ -110,6 +111,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   }, [drawerOpen]);
 
   return (
+    <BunnyUploadProvider>
     <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#f4f7f1] dark:bg-[#07140f]">
       {/* Desktop Sidebar (xl+) */}
       <aside className="fixed left-0 top-0 hidden h-screen w-72 border-r border-forest/10 bg-white xl:flex flex-col dark:border-white/10 dark:bg-[#0c1f17] overflow-hidden z-30">
@@ -406,5 +408,6 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
         </button>
       </nav>
     </div>
+    </BunnyUploadProvider>
   );
 }

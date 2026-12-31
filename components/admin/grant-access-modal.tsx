@@ -505,7 +505,7 @@ Hello ${creds.fullName || "Learner"}! Your academy account is active.
 *Enrolled Courses:*
 ${coursesList}
 
-Login now to watch video lessons and download formulation PDF notes!`;
+Login now to watch video lessons and view formulation PDF notes!`;
 
     const waUrl = `https://wa.me/?text=${encodeURIComponent(msg)}`;
     window.open(waUrl, "_blank");

@@ -68,6 +68,7 @@ export function buildPageMetadata({
   path,
   keywords,
   image,
+  useSegmentOgImage = false,
   noIndex = false,
 }: {
   title: string;
@@ -75,12 +76,15 @@ export function buildPageMetadata({
   path: string;
   keywords?: string[];
   image?: string;
+  useSegmentOgImage?: boolean;
   noIndex?: boolean;
 }): Metadata {
   const url = canonicalUrl(path);
-  const ogImages = image
-    ? [{ url: image, width: 1200, height: 630, alt: title }]
-    : [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: BRAND_NAME }];
+  const ogImages = useSegmentOgImage
+    ? undefined
+    : image
+      ? [{ url: image, width: 1200, height: 630, alt: title }]
+      : [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: BRAND_NAME }];
 
   return {
     title,
@@ -100,13 +104,13 @@ export function buildPageMetadata({
       siteName: BRAND_NAME,
       locale: "en_IN",
       type: "website",
-      images: ogImages,
+      ...(ogImages ? { images: ogImages } : {}),
     },
     twitter: {
       card: "summary_large_image",
       title: `${title} | ${BRAND_NAME}`,
       description,
-      images: ogImages.map((img) => img.url),
+      ...(ogImages ? { images: ogImages.map((img) => img.url) } : {}),
     },
     robots: noIndex
       ? {
@@ -284,5 +288,66 @@ export function buildFaqJsonLd(faqs: Array<{ question: string; answer: string }>
         text: faq.answer,
       },
     })),
+  };
+}
+
+export function buildReviewsJsonLd(
+  reviews: Array<{
+    id?: string;
+    name: string;
+    quote: string;
+    rating?: number;
+    created_at?: string;
+  }>,
+  aggregateStats?: { count: number; avg: number }
+) {
+  const validReviews = reviews.filter((r) => r.name && r.quote);
+  const totalCount = aggregateStats?.count ?? validReviews.length;
+  if (totalCount === 0) return null;
+
+  const avg =
+    aggregateStats && aggregateStats.count > 0
+      ? Number(aggregateStats.avg.toFixed(1))
+      : Number(
+          (
+            validReviews.reduce(
+              (acc, r) => acc + Math.max(1, Math.min(5, r.rating || 5)),
+              0
+            ) / validReviews.length
+          ).toFixed(1)
+        );
+
+  return {
+    "@context": "https://schema.org",
+    "@type": "EducationalOrganization",
+    "@id": `${SITE_URL}/#organization`,
+    name: BRAND_NAME,
+    url: SITE_URL,
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: avg,
+      bestRating: 5,
+      worstRating: 1,
+      reviewCount: totalCount,
+    },
+    ...(validReviews.length > 0
+      ? {
+          review: validReviews.slice(0, 10).map((r) => ({
+            "@type": "Review",
+            author: {
+              "@type": "Person",
+              name: r.name,
+            },
+            reviewBody: r.quote,
+            reviewRating: {
+              "@type": "Rating",
+              ratingValue: Math.max(1, Math.min(5, r.rating || 5)),
+              bestRating: 5,
+              worstRating: 1,
+            },
+            ...(r.created_at ? { datePublished: r.created_at.slice(0, 10) } : {}),
+          })),
+        }
+      : {}),
   };
 }

@@ -255,20 +255,17 @@ export async function GET(
       }
     }
 
-    const wantsDownload = req.nextUrl.searchParams.get("download") === "true";
+    // Strictly view-only: never honor ?download=true or expose attachment headers
     const filename = safePdfFilename(targetPdf.title || course.title);
     const encodedFilename = encodeURIComponent(filename);
 
     // Serve from server memory cache when available (auth & enrollment already verified above)
     let pdfBytes = getCachedPdfBytes(targetPdf.url);
     if (!pdfBytes) {
-      const targetUrl = getSignedPdfUrl(targetPdf.url, wantsDownload);
+      const targetUrl = getSignedPdfUrl(targetPdf.url, false);
       const upstreamRes = await fetch(targetUrl);
 
       if (!upstreamRes.ok || !upstreamRes.body) {
-        if (wantsDownload) {
-          return NextResponse.redirect(targetUrl);
-        }
         return NextResponse.json(
           { error: "Unable to load PDF preview right now. Please try again." },
           { status: 502 }
@@ -285,10 +282,11 @@ export async function GET(
       headers: {
         "Content-Type": "application/pdf",
         "Content-Length": String(pdfBytes.byteLength),
-        "Content-Disposition": `${wantsDownload ? "attachment" : "inline"}; filename="${filename}"; filename*=UTF-8''${encodedFilename}`,
-        "Cache-Control": "private, max-age=180",
+        "Content-Disposition": `inline; filename="${filename}"; filename*=UTF-8''${encodedFilename}`,
+        "Cache-Control": "private, no-store, max-age=0",
         "Vary": "Cookie",
         "X-Content-Type-Options": "nosniff",
+        "X-Robots-Tag": "noindex, nofollow",
       },
     });
   } catch (err: any) {

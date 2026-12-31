@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, useRef } from "react";
+import Link from "next/link";
 import {
   Star, MessageSquareHeart, Plus, CheckCircle2, Sparkles, Loader2,
-  Upload, X, Image as ImageIcon
+  Upload, X, ArrowRight
 } from "lucide-react";
 import {
   getTestimonialReviews,
@@ -12,6 +13,8 @@ import {
   type ReviewImage,
 } from "@/app/actions/testimonials";
 import { uploadImageAction } from "@/app/actions/cloudinary";
+import { ShareTriggerButton } from "@/components/share/share-sheet";
+import { buildReviewsShareMessage, buildReviewsSharePath } from "@/lib/share";
 
 export function CourseReviews({
   courseTitle,
@@ -193,8 +196,8 @@ export function CourseReviews({
           </p>
         </div>
 
-        {/* Rating score badge & Add review toggle */}
-        <div className="flex items-center gap-3">
+        {/* Rating score badge, Share & Add review toggle */}
+        <div className="flex flex-wrap items-center gap-2.5">
           {reviews.length > 0 && avgRating ? (
             <div className="flex items-center gap-2 rounded-2xl bg-linen dark:bg-white/10 px-3.5 py-2 border border-forest/5 dark:border-white/5">
               <div className="flex text-amber-400">
@@ -211,6 +214,58 @@ export function CourseReviews({
               <span>No reviews yet</span>
             </div>
           )}
+
+          <Link
+            href={buildReviewsSharePath({ courseSlug })}
+            className="inline-flex items-center gap-1 rounded-full border border-forest/15 dark:border-white/15 bg-linen/60 dark:bg-white/10 px-3 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 dark:hover:bg-white/15 transition"
+          >
+            <span>All Reviews</span>
+            <ArrowRight size={13} />
+          </Link>
+
+          <ShareTriggerButton
+            label="Share"
+            heading="Share Course Reviews"
+            options={[
+              {
+                id: `course-reviews-write-${courseSlug}`,
+                tabLabel: "Ask for Review",
+                hint: "Send to students so they open the review form with this course pre-selected.",
+                path: buildReviewsSharePath({ courseSlug, write: true }),
+                title: `Review ${courseTitle}`,
+                description: "Takes less than a minute — share your rating, feedback, and batch photos.",
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "write",
+                  courseTitle,
+                }),
+                badge: "Quick Review Form",
+                statsLine: "1-min form",
+              },
+              {
+                id: `course-reviews-browse-${courseSlug}`,
+                tabLabel: "Read Reviews",
+                hint: "Share reviews for this course with new people.",
+                path: buildReviewsSharePath({ courseSlug }),
+                title: `${courseTitle} — Student Reviews`,
+                description:
+                  reviews.length > 0 && avgRating
+                    ? `Rated ${avgRating}/5 across ${reviews.length} ${reviews.length === 1 ? "review" : "reviews"}.`
+                    : `Read student feedback & batch photos for ${courseTitle}.`,
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "browse",
+                  avgRating,
+                  count: reviews.length,
+                  courseTitle,
+                }),
+                badge: "Course Reviews",
+                ratingLabel: avgRating || "5.0",
+              },
+            ]}
+            className="rounded-full border border-forest/15 dark:border-white/15 bg-white dark:bg-white/10 px-3 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 dark:hover:bg-white/15"
+            iconSize={13}
+          />
 
           {!showForm && (
             <button

@@ -17,6 +17,7 @@ import {
 } from "@/lib/enrollment-expiry";
 import { CourseReviews } from "@/components/course/course-reviews";
 import { CourseEnrollWidget } from "@/components/course/course-enroll-widget";
+import { CourseShareControls } from "@/components/course/course-share-panel";
 import { CoursePdfActions } from "@/components/course/protected-pdf-viewer";
 import { getUserSavedPdfEntries } from "@/lib/saved-pdfs";
 import { makeSavedPdfKey } from "@/lib/saved-pdfs-keys";
@@ -44,14 +45,13 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     });
   }
 
-  const image = course.thumbnail?.startsWith("http") ? course.thumbnail : undefined;
   return buildPageMetadata({
     title: `${course.title} (${course.language || "Online"} Course)`,
     description:
       course.description ||
       `Learn ${course.title} step-by-step online with Charan Organics Academy. Practical formulation guide, video lessons & verified certificate.`,
     path: `/courses/${course.slug}`,
-    image,
+    useSegmentOgImage: true,
     keywords: [
       course.title.toLowerCase(),
       `${course.title.toLowerCase()} course`,
@@ -239,34 +239,31 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
             <p className="mt-4 text-sm text-cream/60">
               Instructor: <strong className="text-cream">{course.instructor}</strong>
             </p>
+
+            <CourseShareControls
+              slug={course.slug}
+              title={course.title}
+              description={course.description}
+              thumbnail={course.thumbnail}
+              price={course.price}
+              isFree={Boolean(isFree)}
+              isUpcoming={course.isUpcoming}
+              language={course.language}
+              category={course.category}
+              variant="hero"
+            />
           </div>
 
           {/* Right: Course card / action card */}
           <aside className="glass h-fit rounded-[2rem] p-4 text-forest dark:text-cream lg:sticky lg:top-24">
-            {/* Thumbnail */}
-            <div className="relative aspect-video overflow-hidden rounded-[1.5rem] bg-black/20">
+            {/* Clean Full-Width Thumbnail — zero side gaps, zero cropping */}
+            <div className="overflow-hidden rounded-[1.5rem] bg-black/10">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={course.thumbnail} alt={course.title} className="w-full h-full object-cover" />
-              <div className="absolute inset-0 grid place-items-center bg-black/20">
-                <div className="grid size-14 place-items-center rounded-full bg-white/90 text-forest shadow-lg">
-                  <PlayCircle size={28} className="translate-x-0.5" />
-                </div>
-              </div>
-              {course.isUpcoming ? (
-                isEnrolled ? (
-                  <span className="absolute top-3 left-3 rounded-full bg-emerald-600 px-3 py-1 text-xs font-semibold text-white shadow flex items-center gap-1">
-                    <CheckCircle2 size={12} /> Enrolled
-                  </span>
-                ) : (
-                  <span className="absolute top-3 left-3 rounded-full bg-amber-500 px-3 py-1 text-xs font-black text-white shadow flex items-center gap-1">
-                    <Sparkles size={12} /> Pre-Booking Open
-                  </span>
-                )
-              ) : isFree ? (
-                <span className="absolute top-3 left-3 rounded-full bg-leaf px-3 py-1 text-xs font-black text-white shadow">
-                  FREE
-                </span>
-              ) : null}
+              <img
+                src={course.thumbnail}
+                alt={course.title}
+                className="block h-auto w-full"
+              />
             </div>
 
             <div className="p-3 space-y-3 mt-1">
@@ -438,6 +435,19 @@ export default async function CourseDetailPage({ params }: { params: Promise<{ s
                   </span>
                 )}
               </div>
+
+              <CourseShareControls
+                slug={course.slug}
+                title={course.title}
+                description={course.description}
+                thumbnail={course.thumbnail}
+                price={course.price}
+                isFree={Boolean(isFree)}
+                isUpcoming={course.isUpcoming}
+                language={course.language}
+                category={course.category}
+                variant="sidebar"
+              />
             </div>
           </aside>
         </div>

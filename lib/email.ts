@@ -479,7 +479,7 @@ export async function sendEnrollmentApprovalEmail({
                           <div style="width: 24px; height: 24px; line-height: 24px; border-radius: 50%; background-color: #e6f4ec; color: #166534; font-size: 12px; font-weight: 800; text-align: center;">2</div>
                         </td>
                         <td style="padding-bottom: 12px; font-size: 13px; color: #374151; line-height: 1.55;">
-                          <strong>Watch Lessons &amp; Download PDFs:</strong> Stream HD training videos anytime on phone, tablet, or laptop and download formulation sheets.
+                          <strong>Watch Lessons &amp; View PDFs:</strong> Stream HD training videos anytime on phone, tablet, or laptop and view protected formulation sheets.
                         </td>
                       </tr>
                       <tr>

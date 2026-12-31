@@ -28,8 +28,8 @@ const securityHeaders = [
       "font-src 'self' data:",
       // Iframes: self/blob for compatible PDF fallback + Bunny Stream embed + YouTube nocookie + Cashfree Checkout
       "frame-src 'self' blob: https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
-      // API/fetch calls: self + Supabase + Bunny + Cashfree
-      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com`,
+      // API/fetch calls: self + Supabase + Bunny (including direct TUS video uploads) + Cashfree
+      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net https://video.bunnycdn.com https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com`,
       // Media files (video/audio)
       "media-src 'self' blob: https://*.b-cdn.net",
       // Workers

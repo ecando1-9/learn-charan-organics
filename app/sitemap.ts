@@ -16,7 +16,7 @@ const STATIC_ROUTES: StaticEntry[] = [
   { path: "/free-classes", changeFrequency: "weekly", priority: 0.9 },
   { path: "/about", changeFrequency: "monthly", priority: 0.8 },
   { path: "/instructors", changeFrequency: "monthly", priority: 0.75 },
-  { path: "/testimonials", changeFrequency: "weekly", priority: 0.8 },
+  { path: "/reviews", changeFrequency: "weekly", priority: 0.85 },
   { path: "/blog", changeFrequency: "weekly", priority: 0.85 },
   { path: "/faq", changeFrequency: "monthly", priority: 0.75 },
   { path: "/contact", changeFrequency: "monthly", priority: 0.7 },

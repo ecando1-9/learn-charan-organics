@@ -7,8 +7,17 @@ import { parsePdfResources } from "@/lib/course-pdfs";
 import type { AdminCourse } from "@/app/admin/courses/page";
 import { EditCourseModal } from "@/components/admin/course-create-form";
 import { CourseAccessManagerModal } from "@/components/admin/course-access-manager-modal";
+import { AdminCourseShareButton } from "@/components/admin/course-share-button";
+import { CourseUploadOverlay } from "@/components/admin/course-upload-overlay";
+import { useBunnyUploads } from "@/components/admin/bunny-upload-context";
 import {
-  Eye, EyeOff, ImageOff, Loader2, Sparkles, Youtube, Users,
+  buildAbsoluteShareUrl,
+  buildCourseSharePath,
+  buildReviewsSharePath,
+  copyTextToClipboard,
+} from "@/lib/share";
+import {
+  Eye, EyeOff, ImageOff, Loader2, Sparkles, Youtube, Users, Link2,
   CheckSquare, Square, MoreVertical, Pencil, Trash2, CheckCircle2, X, Clock, Calendar, MessageCircle
 } from "lucide-react";
 import {
@@ -19,6 +28,7 @@ import {
 } from "@/app/actions/courses";
 
 export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
+  const { jobs: bunnyJobs } = useBunnyUploads();
   const [activeTab, setActiveTab] = useState<"all" | "upcoming" | "paid" | "free" | "hidden">("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -286,7 +296,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
           {filteredCourses.map((course) => {
             const isSelected = selectedIds.has(course.id);
             const isHidden = !course.published;
-            const isBunny = Boolean(course.bunny_video_id);
+            const uploadJob = bunnyJobs[course.id];
+            const isUploadingActive = Boolean(uploadJob && uploadJob.stage !== "published");
+            const isBunny = Boolean(course.bunny_video_id) || Boolean(uploadJob?.videoId);
             const isUpcoming = course.availability_status === "upcoming";
             const videoId = course.youtube_url ? extractYtId(course.youtube_url) : null;
             const thumb = course.thumbnail_url || (videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null);
@@ -300,13 +312,17 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                     : "border-forest/10 dark:border-white/10 shadow-soft hover:shadow-glass"
                 }`}
               >
-                {/* Thumbnail Header Area */}
-                <div className="relative aspect-video w-full bg-black/10 overflow-hidden">
+                {/* Edge-to-Edge Uniform Thumbnail */}
+                <div className="relative aspect-square w-full bg-linen/50 dark:bg-black/30 overflow-hidden">
                   {thumb ? (
                     <img
                       src={thumb}
                       alt={course.title}
-                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      className={`block h-full w-full object-cover object-center transition-all duration-500 ${
+                        isUploadingActive
+                          ? "grayscale opacity-45 scale-[0.99]"
+                          : "group-hover:scale-[1.03]"
+                      }`}
                       onError={(e) => {
                         (e.target as HTMLImageElement).style.display = "none";
                       }}
@@ -317,23 +333,19 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                     </div>
                   )}
 
+                  {/* Grayed-out live upload progress overlay (Bunny Stream Library #768113) */}
+                  <CourseUploadOverlay courseId={course.id} />
+
                   {/* Checkbox Overlay */}
                   <button
                     onClick={() => toggleSelect(course.id)}
-                    className="absolute top-3 left-3 grid size-7 place-items-center rounded-xl bg-black/60 backdrop-blur text-white hover:bg-black/80 transition cursor-pointer"
+                    className="absolute top-2.5 left-2.5 z-20 grid size-7 place-items-center rounded-xl bg-black/60 backdrop-blur text-white hover:bg-black/80 transition cursor-pointer"
                   >
                     {isSelected ? <CheckSquare size={16} className="text-leaf" /> : <Square size={16} />}
                   </button>
 
-                  {/* Upcoming badge */}
-                  {isUpcoming && (
-                    <span className="absolute top-3 right-12 rounded-full bg-amber-500 text-white text-[10px] font-black px-2.5 py-0.5 shadow-md flex items-center gap-1 border border-amber-300/40">
-                      <Sparkles size={11} /> Pre-Booking
-                    </span>
-                  )}
-
                   {/* 3-Dots Quick Action Menu */}
-                  <div className="absolute top-3 right-3">
+                  <div className="absolute top-2.5 right-2.5 z-20">
                     <button
                       onClick={() => setOpenMenuId(openMenuId === course.id ? null : course.id)}
                       className="grid size-7 place-items-center rounded-xl bg-black/60 backdrop-blur text-white hover:bg-black/80 transition cursor-pointer"
@@ -377,6 +389,45 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                         </button>
 
                         <button
+                          type="button"
+                          onClick={async () => {
+                            setOpenMenuId(null);
+                            const ok = await copyTextToClipboard(
+                              buildAbsoluteShareUrl(buildCourseSharePath(course.slug), true)
+                            );
+                            if (ok) {
+                              setMessage(`Copied shareable link for "${course.title}"`);
+                              setTimeout(() => setMessage(null), 2500);
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream cursor-pointer"
+                        >
+                          <Link2 size={14} className="text-leaf" />
+                          <span>Copy Course Link</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setOpenMenuId(null);
+                            const ok = await copyTextToClipboard(
+                              buildAbsoluteShareUrl(
+                                buildReviewsSharePath({ courseSlug: course.slug, write: true }),
+                                true
+                              )
+                            );
+                            if (ok) {
+                              setMessage(`Copied review request link for "${course.title}"`);
+                              setTimeout(() => setMessage(null), 2500);
+                            }
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-bold transition hover:bg-forest/5 dark:hover:bg-white/10 text-forest dark:text-cream cursor-pointer"
+                        >
+                          <MessageCircle size={14} className="text-emerald-600" />
+                          <span>Copy Review Link</span>
+                        </button>
+
+                        <button
                           onClick={() => {
                             setOpenMenuId(null);
                             toggleSelect(course.id);
@@ -399,20 +450,38 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                       </div>
                     )}
                   </div>
-
-                  {/* Hidden vs Visible Badge on Card */}
-                  <span className={`absolute bottom-3 left-3 rounded-full px-3 py-1 text-[10px] font-black backdrop-blur shadow-md flex items-center gap-1.5 ${
-                    isHidden
-                      ? "bg-red-600 text-white border border-red-400/50"
-                      : "bg-emerald-600 text-white border border-emerald-400/40"
-                  }`}>
-                    {isHidden ? <EyeOff size={12} /> : <Eye size={12} />}
-                    {isHidden ? "🔒 HIDDEN (Draft)" : "VISIBLE"}
-                  </span>
                 </div>
 
                 {/* Card Body */}
                 <div className="flex flex-col flex-1 p-4 gap-3">
+                  {/* Status Badges — cleanly below thumbnail */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isUploadingActive ? (
+                      <span className="rounded-full bg-slate-700 text-white text-[10px] font-black px-2.5 py-0.5 inline-flex items-center gap-1">
+                        <Loader2 size={10} className="animate-spin" />
+                        {uploadJob?.stage === "encoding"
+                          ? `Processing ${uploadJob.progress}%`
+                          : uploadJob?.stage === "error"
+                          ? "Upload Paused"
+                          : `Uploading ${uploadJob?.progress ?? 0}%`}
+                      </span>
+                    ) : (
+                      <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-black inline-flex items-center gap-1 ${
+                        isHidden
+                          ? "bg-red-600 text-white"
+                          : "bg-emerald-600 text-white"
+                      }`}>
+                        {isHidden ? <EyeOff size={10} /> : <Eye size={10} />}
+                        {isHidden ? "HIDDEN (Draft)" : "VISIBLE"}
+                      </span>
+                    )}
+                    {isUpcoming && (
+                      <span className="rounded-full bg-amber-500 text-white text-[10px] font-black px-2.5 py-0.5 inline-flex items-center gap-1">
+                        <Sparkles size={10} /> Pre-Booking
+                      </span>
+                    )}
+                  </div>
+
                   <div className="flex-1">
                     <h3 className="font-black text-forest dark:text-cream leading-tight line-clamp-2">
                       {course.title}
@@ -534,6 +603,16 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
                       )}
                       <span>{isHidden ? "Unhide" : "Hide"}</span>
                     </button>
+
+                    <AdminCourseShareButton
+                      slug={course.slug}
+                      title={course.title}
+                      description={course.description}
+                      thumbnail={thumb}
+                      priceInr={Number(course.price_inr) || 0}
+                      isFree={Boolean((course as any).is_free) || Number(course.price_inr) === 0}
+                      isUpcoming={isUpcoming}
+                    />
 
                     <button
                       type="button"

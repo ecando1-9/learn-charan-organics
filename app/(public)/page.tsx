@@ -18,7 +18,7 @@ import {
 } from "@/lib/course-data";
 import { getActiveBanners } from "@/app/actions/banners";
 import { getActiveAnnouncements } from "@/app/actions/announcements";
-import { getTestimonialReviews } from "@/app/actions/testimonials";
+import { getReviewStats, getTestimonialReviews } from "@/app/actions/testimonials";
 import { HeroCarousel } from "@/components/home/hero-carousel";
 import { AnnouncementsSection } from "@/components/home/announcements-section";
 import { UpcomingCoursesSection } from "@/components/home/upcoming-courses-section";
@@ -63,6 +63,7 @@ export default async function HomePage() {
     activeBanners,
     activeAnnouncements,
     reviews,
+    reviewStats,
   ] = await Promise.all([
     getPublishedCourses(),
     getUpcomingCourses(),
@@ -72,7 +73,8 @@ export default async function HomePage() {
     getUserPendingCourseData(),
     getActiveBanners(),
     getActiveAnnouncements(),
-    getTestimonialReviews(),
+    getTestimonialReviews(undefined, 12),
+    getReviewStats(),
   ]);
 
   const enrolledIdSet = new Set(enrolledIds);
@@ -128,37 +130,15 @@ export default async function HomePage() {
 
   return (
     <>
-      {/* 1. Sleek Hero / Banner Carousel with Custom Banner Fallback */}
-      <HeroCarousel customBanners={activeBanners} />
+      {/* 1. Sleek Hero / Banner Carousel with Custom Banner Fallback & 7s Looping Review */}
+      <HeroCarousel
+        customBanners={activeBanners}
+        reviews={reviews}
+        totalReviewCount={reviewStats.count}
+      />
 
       {/* 2. Announcements & Promotions Section */}
       <AnnouncementsSection announcements={activeAnnouncements} />
-
-      {/* Quick Stats Bar */}
-      <section className="border-b border-forest/10 bg-white dark:border-white/10 dark:bg-[#0a1c15]">
-        <div className="mx-auto grid max-w-7xl gap-4 px-4 py-6 sm:py-8 sm:grid-cols-3 sm:px-6 lg:px-8 text-center divide-y sm:divide-y-0 sm:divide-x divide-forest/10 dark:divide-white/10">
-          <div className="pt-3 sm:pt-0">
-            <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">2,000+</p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
-              Students Enrolled
-            </p>
-          </div>
-          <div className="pt-3 sm:pt-0">
-            <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">
-              {courses.length}+
-            </p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
-              Formulation Courses
-            </p>
-          </div>
-          <div className="pt-3 sm:pt-0">
-            <p className="text-2xl sm:text-3xl font-black text-forest dark:text-cream">50+</p>
-            <p className="text-xs font-bold text-ink/50 dark:text-cream/50 uppercase tracking-widest mt-0.5">
-              Free Video Lessons
-            </p>
-          </div>
-        </div>
-      </section>
 
       {/* 3. Upcoming Courses & Pre-Booking Section (Immediately before My Courses) */}
       <UpcomingCoursesSection courses={upcomingWithStatus} />
@@ -206,32 +186,37 @@ export default async function HomePage() {
               {myCourses.map((course) => (
                 <div
                   key={course.id || course.slug}
-                  className="group relative flex flex-col overflow-hidden rounded-[2rem] border-2 border-emerald-500/40 bg-white p-4 shadow-soft transition-all duration-300 hover:-translate-y-1 hover:shadow-glass dark:border-emerald-500/30 dark:bg-[#0e1f18]"
+                  className="group relative flex h-full flex-col overflow-hidden rounded-[2rem] border-2 border-emerald-500/40 bg-white shadow-soft transition-all duration-300 hover:-translate-y-1 hover:shadow-glass dark:border-emerald-500/30 dark:bg-[#0e1f18]"
                 >
-                  {/* Thumbnail */}
+                  {/* Edge-to-Edge Uniform Thumbnail — zero left/right space, aligned rows */}
                   <Link
                     href={`/learn/${course.slug}/main-video`}
-                    className="relative aspect-video w-full overflow-hidden rounded-[1.4rem] bg-black/10 block"
+                    className="relative aspect-square w-full overflow-hidden bg-linen/50 dark:bg-black/30 block"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={course.thumbnail}
                       alt={course.title}
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      className="block h-full w-full object-cover object-center transition duration-500 group-hover:scale-[1.03]"
                     />
-                    <span className="absolute top-2.5 left-2.5 rounded-full bg-emerald-600 text-white text-[10px] font-black px-2.5 py-0.5 shadow-md flex items-center gap-1">
-                      <CheckCircle2 size={11} /> Unlocked & Active
-                    </span>
-                    <span className="absolute top-2.5 right-2.5 rounded-full bg-black/60 backdrop-blur text-white text-[10px] font-bold px-2 py-0.5">
-                      {course.category}
-                    </span>
                   </Link>
 
                   {/* Body */}
-                  <div className="mt-3.5 flex flex-1 flex-col justify-between space-y-3">
-                    <div>
-                      <Link href={`/learn/${course.slug}/main-video`}>
-                        <h3 className="line-clamp-2 text-base font-black text-forest dark:text-cream leading-tight hover:text-leaf transition">
+                  <div className="flex flex-1 flex-col justify-between p-4 sm:p-5 space-y-3">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5 min-h-[22px]">
+                        <span className="rounded-full bg-emerald-600 text-white text-[10px] font-black px-2.5 py-0.5 inline-flex items-center gap-1 shrink-0">
+                          <CheckCircle2 size={11} /> Unlocked &amp; Active
+                        </span>
+                        {course.category &&
+                          course.category.trim().toLowerCase() !== course.title.trim().toLowerCase() && (
+                            <span className="rounded-full bg-forest/8 dark:bg-white/10 text-forest/80 dark:text-cream/80 text-[10px] font-bold px-2.5 py-0.5 truncate max-w-full">
+                              {course.category}
+                            </span>
+                          )}
+                      </div>
+                      <Link href={`/learn/${course.slug}/main-video`} className="block">
+                        <h3 className="line-clamp-2 min-h-[2.5rem] text-base font-black text-forest dark:text-cream leading-tight hover:text-leaf transition">
                           {course.title}
                         </h3>
                       </Link>
@@ -391,7 +376,7 @@ export default async function HomePage() {
             {
               icon: Sparkles,
               title: "Practical Resources",
-              text: "Download PDF notes, formulation spreadsheets, ingredient checklists, and batch safety worksheets.",
+              text: "View protected PDF notes, formulation guides, ingredient checklists, and batch safety worksheets inside your portal.",
             },
             {
               icon: Award,
@@ -416,7 +401,7 @@ export default async function HomePage() {
       </Section>
 
       {/* 8. Student Reviews Section with Images & Upgraded Form */}
-      <TestimonialsSection initialReviews={reviews} />
+      <TestimonialsSection initialReviews={reviews} totalReviewCount={reviewStats.count} />
 
       {/* Call to Action */}
       <Section className="pb-8 sm:pb-16">

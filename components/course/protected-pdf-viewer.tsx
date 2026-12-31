@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   Bookmark,
   BookmarkCheck,
-  Download,
   Eye,
   FileText,
   Loader2,
@@ -30,15 +29,6 @@ import {
 } from "@/lib/saved-pdfs-sync";
 
 const clientPdfBytesCache = new Map<string, { bytes: Uint8Array; expiresAt: number }>();
-
-function getPdfDownloadHref(courseSlug: string, pdfId: string) {
-  return `/api/courses/${encodeURIComponent(courseSlug)}/pdf?id=${encodeURIComponent(pdfId)}&download=true`;
-}
-
-function getPdfDownloadFilename(title?: string, fallback = "formulation-notes") {
-  const base = (title || fallback).trim() || fallback;
-  return base.toLowerCase().endsWith(".pdf") ? base : `${base}.pdf`;
-}
 
 export interface ProtectedPdfViewerModalProps {
   isOpen: boolean;
@@ -424,16 +414,6 @@ export function ProtectedPdfViewerModal({
               <span>{isSaved ? "Saved" : "Save"}</span>
             </button>
 
-            <a
-              href={getPdfDownloadHref(courseSlug, pdfId)}
-              download={getPdfDownloadFilename(pdfTitle, courseTitle)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 hover:bg-emerald-500 px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs font-black text-white shadow-sm transition"
-              title={`Download ${pdfTitle}`}
-            >
-              <Download size={13} />
-              <span>Download</span>
-            </a>
-
             <button
               type="button"
               onClick={onClose}
@@ -479,7 +459,7 @@ export function ProtectedPdfViewerModal({
                 <p className="font-black text-base text-white">Cannot View PDF</p>
                 <p className="text-xs text-cream/75 leading-relaxed">
                   {isChunkError
-                    ? "This page was opened before a recent update. Refresh the page once or download the PDF directly below."
+                    ? "This page was opened before a recent update. Please refresh the page once to view the PDF."
                     : errorMsg}
                 </p>
               </div>
@@ -519,13 +499,6 @@ export function ProtectedPdfViewerModal({
                         <RotateCcw size={13} /> Retry
                       </button>
                     )}
-                    <a
-                      href={getPdfDownloadHref(courseSlug, pdfId)}
-                      download={getPdfDownloadFilename(pdfTitle, courseTitle)}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white/15 hover:bg-white/25 px-5 py-2 text-xs font-black text-white transition"
-                    >
-                      <Download size={13} /> Download PDF
-                    </a>
                   </>
                 )}
                 <button
@@ -542,18 +515,11 @@ export function ProtectedPdfViewerModal({
 
         {blobFallbackUrl && !errorMsg && (
           <div className="mx-auto max-w-4xl h-full flex flex-col gap-3">
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 flex flex-wrap items-center justify-between gap-2">
-              <span>Compatible PDF view active. If scrolling is limited on mobile, tap Download above.</span>
-              <a
-                href={getPdfDownloadHref(courseSlug, pdfId)}
-                download={getPdfDownloadFilename(pdfTitle, courseTitle)}
-                className="underline font-bold text-white"
-              >
-                Download PDF
-              </a>
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-200 flex items-center justify-between gap-2">
+              <span>Compatible view-only PDF mode active.</span>
             </div>
             <iframe
-              src={`${blobFallbackUrl}#toolbar=0`}
+              src={`${blobFallbackUrl}#toolbar=0&navpanes=0`}
               title={pdfTitle}
               className="w-full flex-1 min-h-[70vh] rounded-xl bg-white border border-white/10 shadow-2xl"
             />
@@ -805,16 +771,6 @@ export function CoursePdfActions({
                     )}
                     <span>{isSaved ? "Saved" : "Save"}</span>
                   </button>
-
-                  <a
-                    href={getPdfDownloadHref(courseSlug, pdf.id)}
-                    download={getPdfDownloadFilename(pdf.title, courseTitle)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 py-2 sm:py-1.5 text-xs font-bold text-white shadow-xs transition active:scale-95"
-                    title={`Download ${pdf.title}`}
-                  >
-                    <Download size={13} />
-                    <span>Download</span>
-                  </a>
                 </div>
               </div>
             );
@@ -880,38 +836,26 @@ export function CoursePdfActions({
                 <Eye size={15} /> View {displayLabel}
               </button>
 
-              <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
-                <button
-                  type="button"
-                  onClick={() => handleSaveToggle(pdf)}
-                  disabled={isBusy}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl sm:rounded-full px-3.5 py-2.5 sm:py-2 text-xs sm:text-sm font-bold border transition cursor-pointer ${
-                    isSaved
-                      ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
-                      : "bg-white/10 hover:bg-white/15 border-white/20 text-cream"
-                  }`}
-                  title={isSaved ? "Saved in PDFs menu (click to remove)" : "Save to My PDFs menu"}
-                >
-                  {isBusy ? (
-                    <Loader2 size={14} className="animate-spin" />
-                  ) : isSaved ? (
-                    <BookmarkCheck size={14} />
-                  ) : (
-                    <Bookmark size={14} />
-                  )}
-                  <span>{isSaved ? "Saved" : "Save PDF"}</span>
-                </button>
-
-                <a
-                  href={getPdfDownloadHref(courseSlug, pdf.id)}
-                  download={getPdfDownloadFilename(pdf.title, courseTitle)}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-white/10 hover:bg-white/20 border border-white/20 px-3.5 py-2.5 sm:py-2 text-xs sm:text-sm font-bold text-cream transition active:scale-95"
-                  title={`Download ${displayLabel}`}
-                >
-                  <Download size={14} />
-                  <span>Download</span>
-                </a>
-              </div>
+              <button
+                type="button"
+                onClick={() => handleSaveToggle(pdf)}
+                disabled={isBusy}
+                className={`w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-xl sm:rounded-full px-3.5 py-2.5 sm:py-2 text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                  isSaved
+                    ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-200"
+                    : "bg-white/10 hover:bg-white/15 border-white/20 text-cream"
+                }`}
+                title={isSaved ? "Saved in PDFs menu (click to remove)" : "Save to My PDFs menu"}
+              >
+                {isBusy ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : isSaved ? (
+                  <BookmarkCheck size={14} />
+                ) : (
+                  <Bookmark size={14} />
+                )}
+                <span>{isSaved ? "Saved" : "Save PDF"}</span>
+              </button>
             </div>
           );
         })}

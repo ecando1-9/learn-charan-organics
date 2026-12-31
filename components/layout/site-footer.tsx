@@ -98,8 +98,8 @@ export function SiteFooter() {
               <Link href="/instructors" prefetch={false} className="hover:text-white transition">
                 Academy Faculty
               </Link>
-              <Link href="/testimonials" prefetch={false} className="hover:text-white transition">
-                Student Stories
+              <Link href="/reviews" prefetch={false} className="hover:text-white transition">
+                Student Reviews
               </Link>
               <Link href="/enroll" prefetch={false} className="hover:text-white transition">
                 Single-Page Checkout

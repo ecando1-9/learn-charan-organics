@@ -9,6 +9,8 @@ import {
 import { formatCurrency, formatISTDate, isLaunchDateInFutureIST } from "@/lib/utils";
 import { EditCourseModal } from "@/components/admin/course-create-form";
 import { AddCourseModal } from "@/components/admin/course-create-form";
+import { CourseUploadOverlay } from "@/components/admin/course-upload-overlay";
+import { useBunnyUploads } from "@/components/admin/bunny-upload-context";
 import { toggleCourseVisibility } from "@/app/actions/courses";
 
 export type UpcomingCourseItem = {
@@ -40,6 +42,7 @@ export function AdminUpcomingCoursesClient({
 }: {
   courses: UpcomingCourseItem[];
 }) {
+  const { jobs: bunnyJobs } = useBunnyUploads();
   const [editingCourse, setEditingCourse] = useState<UpcomingCourseItem | null>(null);
 
   const totalPreBookings = courses.reduce((sum, c) => sum + c.preBookCount, 0);
@@ -102,7 +105,9 @@ export function AdminUpcomingCoursesClient({
       ) : (
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {courses.map((course) => {
-            const hasVideo = Boolean(course.youtube_url || course.bunny_video_id);
+            const uploadJob = bunnyJobs[course.id];
+            const isUploadingActive = Boolean(uploadJob && uploadJob.stage !== "published");
+            const hasVideo = Boolean(course.youtube_url || course.bunny_video_id || uploadJob?.videoId);
             const isFuture = isLaunchDateInFutureIST(course.launch_date);
 
             return (
@@ -110,13 +115,15 @@ export function AdminUpcomingCoursesClient({
                 key={course.id}
                 className="group relative flex flex-col overflow-hidden rounded-[2rem] border border-forest/10 dark:border-white/10 bg-white dark:bg-white/5 shadow-soft hover:shadow-glass transition"
               >
-                {/* Thumbnail Header */}
-                <div className="relative aspect-video w-full bg-black/10 overflow-hidden">
+                {/* Edge-to-Edge Uniform Thumbnail */}
+                <div className="relative aspect-square w-full bg-linen/50 dark:bg-black/30 overflow-hidden">
                   {course.thumbnail_url ? (
                     <img
                       src={course.thumbnail_url}
                       alt={course.title}
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      className={`block h-full w-full object-cover object-center transition-all duration-500 ${
+                        isUploadingActive ? "grayscale opacity-45" : "group-hover:scale-[1.03]"
+                      }`}
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-ink/30 dark:text-cream/30">
@@ -124,27 +131,28 @@ export function AdminUpcomingCoursesClient({
                     </div>
                   )}
 
-                  {/* Status Badges */}
-                  <div className="absolute top-3 left-3 flex items-center gap-1.5 flex-wrap">
-                    <span className="rounded-full bg-amber-500 text-white text-[10px] font-black px-3 py-1 shadow-md flex items-center gap-1 border border-amber-300/40">
-                      <Sparkles size={11} /> Pre-Booking Open
+                  <CourseUploadOverlay courseId={course.id} />
+                </div>
+
+                {/* Card Content */}
+                <div className="flex flex-col flex-1 p-5 space-y-3">
+                  {/* Status Badges — cleanly below thumbnail */}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="rounded-full bg-amber-500 text-white text-[10px] font-black px-2.5 py-0.5 flex items-center gap-1">
+                      <Sparkles size={10} /> Pre-Booking Open
+                    </span>
+                    <span className={`rounded-full text-white text-[10px] font-black px-2.5 py-0.5 flex items-center gap-1 ${
+                      hasVideo ? "bg-emerald-600" : "bg-amber-600"
+                    }`}>
+                      <Video size={10} /> {hasVideo ? "Videos Linked" : "Videos Pending"}
                     </span>
                     {!course.published && (
-                      <span className="rounded-full bg-red-600 text-white text-[10px] font-black px-2.5 py-0.5 shadow-md flex items-center gap-1">
+                      <span className="rounded-full bg-red-600 text-white text-[10px] font-black px-2.5 py-0.5 flex items-center gap-1">
                         <EyeOff size={10} /> Draft
                       </span>
                     )}
                   </div>
 
-                  <span className={`absolute bottom-3 left-3 rounded-full text-white text-[10px] font-black px-2.5 py-1 backdrop-blur-md shadow-md flex items-center gap-1 ${
-                    hasVideo ? "bg-emerald-600" : "bg-amber-600"
-                  }`}>
-                    <Video size={11} /> {hasVideo ? "Videos Linked" : "Videos Pending"}
-                  </span>
-                </div>
-
-                {/* Card Content */}
-                <div className="flex flex-col flex-1 p-5 space-y-4">
                   <div>
                     <h3 className="font-black text-forest dark:text-cream text-base leading-snug line-clamp-2">
                       {course.title}

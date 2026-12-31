@@ -2,10 +2,16 @@
 
 import { useState, useEffect, useMemo, useRef, useId, useCallback } from "react";
 import { createPortal } from "react-dom";
+import { useRouter } from "next/navigation";
 import {
   CheckCircle2, Image as ImageIcon, IndianRupee,
-  Link2, Loader2, Pencil, Plus, Trash2, Upload, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar, MessageCircle, AlertTriangle, Save
+  Link2, Loader2, Pencil, Plus, Trash2, Upload, UploadCloud, Video, X, Youtube, Eye, EyeOff, FileText, Clock, Sparkles, ExternalLink, Calendar, MessageCircle, AlertTriangle, Save
 } from "lucide-react";
+import {
+  formatBytesCompact,
+  useBunnyUploads,
+  type BunnyAutoPublishMode,
+} from "@/components/admin/bunny-upload-context";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import type { Course } from "@/lib/types";
@@ -101,6 +107,8 @@ type CourseDraftPayload = {
 };
 
 export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: boolean }) {
+  const router = useRouter();
+  const { startUpload } = useBunnyUploads();
   const draftKey = defaultUpcoming
     ? "coa_add_course_draft_upcoming"
     : "coa_add_course_draft_available";
@@ -109,6 +117,8 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
   const [title, setTitle] = useState("");
   const [youtubeUrl, setYoutubeUrl] = useState("");
   const [bunnyVideoId, setBunnyVideoId] = useState("");
+  const [bunnyVideoFile, setBunnyVideoFile] = useState<File | null>(null);
+  const [autoPublishMode, setAutoPublishMode] = useState<BunnyAutoPublishMode>("after_encoding");
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfMaterials, setPdfMaterials] = useState<PdfMaterialItem[]>([]);
   const [isFree, setIsFree] = useState(false);
@@ -394,8 +404,8 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       return;
     }
 
-    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId) {
-      setMessage({ type: "error", text: "A video (YouTube link or Bunny Video ID) is required for available courses." });
+    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId && !bunnyVideoFile) {
+      setMessage({ type: "error", text: "Please upload a video file, enter a Bunny Video ID, or add a YouTube link." });
       return;
     }
 
@@ -449,6 +459,9 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
     const targetOrder = Number(sortOrder) || 1;
     await shiftCourseOrderConflict(targetOrder, isFree);
 
+    // Keep course hidden as draft while a direct Bunny video upload is in flight
+    const effectivePublished = bunnyVideoFile ? false : published;
+
     const basePayload: any = {
       category_id: categoryId,
       title,
@@ -461,7 +474,7 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       price_inr: finalPrice,
       price_1year_inr: final1YearPrice,
       duration_variants: variantsPayload,
-      published,
+      published: effectivePublished,
       sort_order: targetOrder,
       availability_status: availabilityStatus,
       launch_date: launchDate ? new Date(launchDate).toISOString() : null,
@@ -595,12 +608,70 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
       });
     }
 
-    // Trigger notification to all registered users if published
-    if (published) {
+    // Trigger notification only if published right away (otherwise bunny/complete notifies when ready)
+    if (effectivePublished) {
       try {
         await notifyAllUsersNewCourse(title, courseSlug);
       } catch (err) {
         console.error("Error creating new course notification:", err);
+      }
+    }
+
+    // If a video file was selected, create it strictly inside Bunny Stream Library #768113
+    // and stream it directly from the browser with live grayed-out card progress!
+    if (bunnyVideoFile) {
+      try {
+        const initRes = await fetch("/api/admin/bunny/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            courseId: course.id,
+            lessonId: lesson.id,
+          }),
+        });
+        const initJson = await initRes.json().catch(() => ({}));
+        if (!initRes.ok || !initJson?.videoId) {
+          throw new Error(initJson?.error || "Failed to create video in Bunny Stream.");
+        }
+
+        const fileToUpload = bunnyVideoFile;
+        const desiredPub = published;
+        const courseTitleSnapshot = title;
+
+        await revalidateCourseCaches(courseSlug);
+        setLoading(false);
+        setBunnyVideoFile(null);
+        clearDraftStorage();
+        closeDiscardDraft();
+
+        startUpload({
+          courseId: course.id,
+          courseTitle: courseTitleSnapshot,
+          file: fileToUpload,
+          session: {
+            endpoint: initJson.tusEndpoint,
+            libraryId: String(initJson.libraryId),
+            videoId: initJson.videoId,
+            signature: initJson.signature,
+            expirationTime: initJson.expirationTime,
+          },
+          desiredPublished: desiredPub,
+          autoPublishMode,
+          isNewCourse: true,
+        });
+
+        router.refresh();
+        return;
+      } catch (bunnyErr: any) {
+        setMessage({
+          type: "error",
+          text: `Course saved as draft, but Bunny upload failed to start: ${bunnyErr?.message || "unknown error"}`,
+        });
+        setLoading(false);
+        await revalidateCourseCaches(courseSlug);
+        router.refresh();
+        return;
       }
     }
 
@@ -650,6 +721,7 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
             title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
             price, price1Year, variants, published, thumbnailUrl, description,
             sortOrder, availabilityStatus, launchDate, whatsappGroupLink,
+            bunnyVideoFile, autoPublishMode,
           }}
           setters={{
             setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
@@ -661,10 +733,17 @@ export function AddCourseModal({ defaultUpcoming = false }: { defaultUpcoming?: 
             setPrice, setPrice1Year, setVariants,
             setPublished, setThumbnailUrl, setDescription, setSortOrder,
             setAvailabilityStatus, setLaunchDate, setWhatsappGroupLink,
+            setBunnyVideoFile, setAutoPublishMode,
           }}
           loading={loading}
           message={message}
-          submitLabel={availabilityStatus === "upcoming" ? "Create Upcoming Course" : "Add Course"}
+          submitLabel={
+            bunnyVideoFile
+              ? "Save & Upload Video"
+              : availabilityStatus === "upcoming"
+              ? "Create Upcoming Course"
+              : "Add Course"
+          }
           requireWhatsappLink={!isFree}
           onClose={requestClose}
           onSubmit={handleSubmit}
@@ -768,10 +847,14 @@ export type EditableCourse = {
 };
 
 export function EditCourseModal({ course, onDone }: { course: EditableCourse; onDone: () => void }) {
+  const router = useRouter();
+  const { startUpload } = useBunnyUploads();
   const [open, setOpen] = useState(true);
   const [title, setTitle] = useState(course.title);
   const [youtubeUrl, setYoutubeUrl] = useState(course.youtubeUrl);
   const [bunnyVideoId, setBunnyVideoId] = useState(course.bunnyVideoId ?? "");
+  const [bunnyVideoFile, setBunnyVideoFile] = useState<File | null>(null);
+  const [autoPublishMode, setAutoPublishMode] = useState<BunnyAutoPublishMode>("after_encoding");
   const [pdfUrl, setPdfUrl] = useState(course.pdfUrl);
   const [pdfMaterials, setPdfMaterials] = useState<PdfMaterialItem[]>(() =>
     parseInitialPdfs(course.pdfResources, course.pdfUrl, course.title)
@@ -832,8 +915,8 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       return;
     }
 
-    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId) {
-      setMessage({ type: "error", text: "A video (YouTube link or Bunny Video ID) is required for available courses." });
+    if (availabilityStatus === "available" && !youtubeUrl && !bunnyVideoId && !bunnyVideoFile) {
+      setMessage({ type: "error", text: "Please upload a video file, enter a Bunny Video ID, or add a YouTube link." });
       return;
     }
 
@@ -865,6 +948,8 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     const targetOrder = Number(sortOrder) || 1;
     await shiftCourseOrderConflict(targetOrder, isFree, course.id);
 
+    const effectivePublished = bunnyVideoFile ? false : published;
+
     const baseUpdate: any = {
       title,
       description,
@@ -876,7 +961,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       price_1year_inr: final1YearPrice,
       duration_variants: variantsPayload,
       is_free: isFree,
-      published,
+      published: effectivePublished,
       sort_order: targetOrder,
       availability_status: availabilityStatus,
       launch_date: launchDate ? new Date(launchDate).toISOString() : null,
@@ -1002,6 +1087,61 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
       }
     }
 
+    if (bunnyVideoFile && lessonId) {
+      try {
+        const initRes = await fetch("/api/admin/bunny/init", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            courseId: course.id,
+            lessonId,
+          }),
+        });
+        const initJson = await initRes.json().catch(() => ({}));
+        if (!initRes.ok || !initJson?.videoId) {
+          throw new Error(initJson?.error || "Failed to create video in Bunny Stream.");
+        }
+
+        const fileToUpload = bunnyVideoFile;
+        const desiredPub = published;
+        const courseTitleSnapshot = title;
+
+        await revalidateCourseCaches(course.slug);
+        setLoading(false);
+        setBunnyVideoFile(null);
+        close();
+
+        startUpload({
+          courseId: course.id,
+          courseTitle: courseTitleSnapshot,
+          file: fileToUpload,
+          session: {
+            endpoint: initJson.tusEndpoint,
+            libraryId: String(initJson.libraryId),
+            videoId: initJson.videoId,
+            signature: initJson.signature,
+            expirationTime: initJson.expirationTime,
+          },
+          desiredPublished: desiredPub,
+          autoPublishMode,
+          isNewCourse: false,
+        });
+
+        router.refresh();
+        return;
+      } catch (bunnyErr: any) {
+        setMessage({
+          type: "error",
+          text: `Details saved, but Bunny upload failed to start: ${bunnyErr?.message || "unknown error"}`,
+        });
+        setLoading(false);
+        await revalidateCourseCaches(course.slug);
+        router.refresh();
+        return;
+      }
+    }
+
     await revalidateCourseCaches(course.slug);
     setLoading(false);
     setMessage({ type: "success", text: "Course updated successfully! Refreshing…" });
@@ -1047,6 +1187,7 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
         title, youtubeUrl, bunnyVideoId, pdfUrl, pdfMaterials, isFree,
         price, price1Year, variants, published, thumbnailUrl, description,
         sortOrder, availabilityStatus, launchDate, whatsappGroupLink,
+        bunnyVideoFile, autoPublishMode,
       }}
       setters={{
         setTitle, setYoutubeUrl, setBunnyVideoId, setPdfUrl, setPdfMaterials,
@@ -1058,10 +1199,11 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
         setPrice, setPrice1Year, setVariants,
         setPublished, setThumbnailUrl, setDescription, setSortOrder,
         setAvailabilityStatus, setLaunchDate, setWhatsappGroupLink,
+        setBunnyVideoFile, setAutoPublishMode,
       }}
       loading={loading}
       message={message}
-      submitLabel="Save Changes"
+      submitLabel={bunnyVideoFile ? "Save & Upload Video" : "Save Changes"}
       onClose={close}
       onSubmit={handleSubmit}
       extraFooter={
@@ -1107,6 +1249,8 @@ function CourseModal({
     availabilityStatus: "available" | "upcoming";
     launchDate: string;
     whatsappGroupLink: string;
+    bunnyVideoFile?: File | null;
+    autoPublishMode?: BunnyAutoPublishMode;
   };
   setters: {
     setTitle: (v: string) => void;
@@ -1125,6 +1269,8 @@ function CourseModal({
     setAvailabilityStatus: (v: "available" | "upcoming") => void;
     setLaunchDate: (v: string) => void;
     setWhatsappGroupLink: (v: string) => void;
+    setBunnyVideoFile?: (f: File | null) => void;
+    setAutoPublishMode?: (m: BunnyAutoPublishMode) => void;
   };
   loading: boolean;
   message: { type: "success" | "error"; text: string } | null;
@@ -1300,17 +1446,19 @@ function CourseModal({
 
           {/* Thumbnail preview */}
           {previewThumb && (
-            <div className="rounded-2xl overflow-hidden border border-forest/10 dark:border-white/10 aspect-video bg-black/5 relative">
-              <img
-                src={previewThumb}
-                alt="Thumbnail preview"
-                className="w-full h-full object-cover"
-                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-              />
+            <div className="space-y-2">
+              <div className="rounded-2xl overflow-hidden border border-forest/10 dark:border-white/10 bg-linen/40 dark:bg-black/20">
+                <img
+                  src={previewThumb}
+                  alt="Thumbnail preview"
+                  className="block w-full h-auto"
+                  onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+                />
+              </div>
               {isUpcoming && (
-                <div className="absolute top-2.5 left-2.5 rounded-full bg-amber-500 text-white text-[10px] font-black px-3 py-1 shadow-md flex items-center gap-1">
+                <span className="inline-flex w-fit items-center gap-1 rounded-full bg-amber-500 text-white text-[10px] font-black px-3 py-1">
                   <Sparkles size={11} /> Pre-Booking Open
-                </div>
+                </span>
               )}
             </div>
           )}
@@ -1480,10 +1628,111 @@ function CourseModal({
             </label>
           </div>
 
-          {/* Video fields — Optional when Upcoming Course */}
+          {/* Direct Upload to Bunny Stream (strictly targets Library #768113) */}
+          {setters.setBunnyVideoFile && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.06] dark:bg-amber-950/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-black text-forest dark:text-cream uppercase tracking-wide flex items-center gap-1.5">
+                    <UploadCloud size={15} className="text-amber-500" />
+                    Direct Upload to Bunny Stream
+                  </p>
+                  <p className="text-[11px] text-ink/60 dark:text-cream/60 mt-0.5">
+                    Click Save after picking a video — uploads straight in the background with live % progress on the course card and auto-publishes when done.
+                  </p>
+                </div>
+                <span className="rounded-full bg-forest text-white dark:bg-emerald-600 px-2.5 py-0.5 text-[10px] font-black shrink-0">
+                  Library #{process.env.NEXT_PUBLIC_BUNNY_LIBRARY_ID || "768113"}
+                </span>
+              </div>
+
+              {fields.bunnyVideoFile ? (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-white dark:bg-white/10 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Video size={17} className="text-emerald-600 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-forest dark:text-cream truncate">
+                          {fields.bunnyVideoFile.name}
+                        </p>
+                        <p className="text-[10px] text-ink/55 dark:text-cream/55">
+                          {formatBytesCompact(fields.bunnyVideoFile.size)} · Ready to upload on Save
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setters.setBunnyVideoFile?.(null)}
+                      className="rounded-lg p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                      title="Remove selected video"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+
+                  {setters.setAutoPublishMode && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="font-bold text-ink/60 dark:text-cream/60">Auto-publish:</span>
+                      <button
+                        type="button"
+                        onClick={() => setters.setAutoPublishMode?.("after_encoding")}
+                        className={`rounded-full px-2.5 py-1 font-bold transition cursor-pointer ${
+                          (fields.autoPublishMode ?? "after_encoding") === "after_encoding"
+                            ? "bg-forest text-white dark:bg-emerald-600"
+                            : "bg-white dark:bg-white/10 text-forest dark:text-cream border border-forest/15 dark:border-white/15"
+                        }`}
+                      >
+                        After Bunny finishes encoding (Recommended)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setters.setAutoPublishMode?.("on_upload")}
+                        className={`rounded-full px-2.5 py-1 font-bold transition cursor-pointer ${
+                          fields.autoPublishMode === "on_upload"
+                            ? "bg-forest text-white dark:bg-emerald-600"
+                            : "bg-white dark:bg-white/10 text-forest dark:text-cream border border-forest/15 dark:border-white/15"
+                        }`}
+                      >
+                        As soon as upload hits 100%
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <label className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-amber-500/45 bg-white/80 hover:bg-white dark:bg-white/5 dark:hover:bg-white/10 px-4 py-3 text-xs font-black text-forest dark:text-cream transition cursor-pointer">
+                  <UploadCloud size={16} className="text-amber-500" />
+                  <span>Select Video File (MP4, MOV, MKV, WEBM)</span>
+                  <input
+                    type="file"
+                    accept="video/*,.mp4,.mov,.mkv,.webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      setters.setBunnyVideoFile?.(f);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+              )}
+            </div>
+          )}
+
+          {/* Video fields — Optional when Upcoming Course or uploading a file */}
           <Field
-            label={isUpcoming ? "Bunny Stream Video ID (Optional for Upcoming Course)" : "Bunny Stream Video ID (Recommended)"}
-            hint={isUpcoming ? "Optional now. You can upload or link the video later before launch." : "Found in Bunny Stream dashboard under Video ID. Priority streaming."}
+            label={
+              fields.bunnyVideoFile
+                ? "Bunny Stream Video ID (Auto-filled after Save)"
+                : isUpcoming
+                ? "Bunny Stream Video ID (Optional for Upcoming Course)"
+                : "Bunny Stream Video ID (Or paste existing ID)"
+            }
+            hint={
+              fields.bunnyVideoFile
+                ? "A new Video ID will be created automatically in Library #768113 when you click Save."
+                : isUpcoming
+                ? "Optional now. You can upload or link the video later before launch."
+                : "Found in Bunny Stream Library #768113 under Video ID. Priority streaming."
+            }
           >
             <div className={wrapCls}>
               <span className="shrink-0 text-sm font-black text-amber-500">🐰</span>
@@ -1651,7 +1900,7 @@ function CourseModal({
                         <input
                           value={item.title}
                           onChange={(e) => updatePdfItem(idx, { title: e.target.value })}
-                          placeholder="PDF Name / Download Label (e.g. Formulation Recipe Notes)"
+                          placeholder="PDF Name / Display Label (e.g. Formulation Recipe Notes)"
                           className="flex-1 bg-transparent text-xs font-bold text-forest dark:text-cream outline-none placeholder:text-ink/30"
                         />
                       </div>

@@ -13,16 +13,28 @@ import {
   type ReviewImage,
 } from "@/app/actions/testimonials";
 import { uploadImageAction } from "@/app/actions/cloudinary";
+import { ShareTriggerButton } from "@/components/share/share-sheet";
+import { buildReviewsShareMessage, buildReviewsSharePath, splitReviewQuote } from "@/lib/share";
 
 interface TestimonialsSectionProps {
   initialReviews?: StudentReview[];
+  totalReviewCount?: number;
 }
 
-export function TestimonialsSection({ initialReviews = [] }: TestimonialsSectionProps) {
+export function TestimonialsSection({ initialReviews = [], totalReviewCount }: TestimonialsSectionProps) {
   const [list, setList] = useState<StudentReview[]>(initialReviews);
+  const displayTotal = typeof totalReviewCount === "number" && totalReviewCount > list.length
+    ? totalReviewCount
+    : list.length;
   const [loading, setLoading] = useState(initialReviews.length === 0);
   const [showModal, setShowModal] = useState(false);
   const [activeImageModal, setActiveImageModal] = useState<string | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [isAutoPaused, setIsAutoPaused] = useState(false);
+
+  function toggleExpanded(key: string) {
+    setExpandedIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  }
 
   // Form states
   const [name, setName] = useState("");
@@ -37,6 +49,8 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const currentCardIdxRef = useRef(0);
+  const hasExpandedCard = Object.values(expandedIds).some(Boolean);
 
   useEffect(() => {
     // Only load via action if initialReviews wasn't pre-populated by SSR
@@ -44,6 +58,64 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
       loadReviews();
     }
   }, [initialReviews]);
+
+  function scrollToCardIndex(nextIndex: number) {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const cards = Array.from(container.children) as HTMLElement[];
+    if (cards.length <= 1) return;
+
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    if (maxScroll <= 12) return;
+
+    const wrapped = ((nextIndex % cards.length) + cards.length) % cards.length;
+    currentCardIdxRef.current = wrapped;
+
+    if (wrapped === 0) {
+      container.scrollTo({ left: 0, behavior: "smooth" });
+      return;
+    }
+
+    const target = cards[wrapped];
+    const desiredLeft = Math.max(0, Math.min(maxScroll, target.offsetLeft - container.offsetLeft));
+    container.scrollTo({ left: desiredLeft, behavior: "smooth" });
+  }
+
+  // Automatic horizontal swipe every 5 seconds in a continuous infinite loop
+  useEffect(() => {
+    if (isAutoPaused || showModal || activeImageModal || hasExpandedCard || list.length <= 1) {
+      return;
+    }
+
+    const timer = setInterval(() => {
+      const container = scrollContainerRef.current;
+      if (!container) return;
+
+      const cards = Array.from(container.children) as HTMLElement[];
+      if (cards.length <= 1) return;
+
+      const maxScroll = container.scrollWidth - container.clientWidth;
+      if (maxScroll <= 12) return;
+
+      // If already at the very end, smoothly loop back to card 0
+      if (container.scrollLeft >= maxScroll - 24) {
+        scrollToCardIndex(0);
+        return;
+      }
+
+      // Advance strictly to the next card aligned from the left edge
+      const nextIdx = (currentCardIdxRef.current + 1) % cards.length;
+      const targetLeft = cards[nextIdx].offsetLeft - container.offsetLeft;
+      if (targetLeft > maxScroll - 4) {
+        currentCardIdxRef.current = cards.length - 1;
+        container.scrollTo({ left: maxScroll, behavior: "smooth" });
+      } else {
+        scrollToCardIndex(nextIdx);
+      }
+    }, 5000);
+
+    return () => clearInterval(timer);
+  }, [isAutoPaused, showModal, activeImageModal, hasExpandedCard, list.length]);
 
   async function loadReviews() {
     try {
@@ -60,13 +132,17 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
   }
 
   function scroll(direction: "left" | "right") {
-    if (!scrollContainerRef.current) return;
-    const { scrollLeft, clientWidth } = scrollContainerRef.current;
-    const scrollAmount = clientWidth * 0.75;
-    scrollContainerRef.current.scrollTo({
-      left: direction === "left" ? scrollLeft - scrollAmount : scrollLeft + scrollAmount,
-      behavior: "smooth",
-    });
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const cards = Array.from(container.children) as HTMLElement[];
+    if (cards.length <= 1) return;
+    const maxScroll = container.scrollWidth - container.clientWidth;
+    if (direction === "right" && container.scrollLeft >= maxScroll - 24) {
+      scrollToCardIndex(0);
+      return;
+    }
+    const delta = direction === "right" ? 1 : -1;
+    scrollToCardIndex(currentCardIdxRef.current + delta);
   }
 
   async function handleImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -181,7 +257,9 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
   }
 
   return (
-    <section className="bg-forest text-cream py-10 sm:py-16 my-8 rounded-2xl sm:rounded-[2.5rem] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative overflow-hidden shadow-2xl border border-emerald-500/20">
+    <section
+      className="bg-forest text-cream py-10 sm:py-16 my-8 rounded-2xl sm:rounded-[2.5rem] max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative overflow-hidden shadow-2xl border border-emerald-500/20"
+    >
       {/* Background Accent */}
       <div className="absolute -right-20 -top-20 size-80 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none" />
       <div className="absolute -left-20 -bottom-20 size-80 rounded-full bg-leaf/10 blur-3xl pointer-events-none" />
@@ -222,11 +300,59 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
             </div>
           )}
 
+          <ShareTriggerButton
+            label="Share"
+            heading="Share Reviews Page"
+            options={[
+              {
+                id: "home-reviews-browse",
+                tabLabel: "Read Reviews",
+                hint: "Send to new people checking student trust before joining.",
+                path: buildReviewsSharePath(),
+                title: "Student Reviews — Charan Organics Academy",
+                description:
+                  list.length > 0
+                    ? `Rated ${(list.reduce((acc, r) => acc + (r.rating || 5), 0) / list.length).toFixed(1)}/5 across ${list.length} student reviews with real batch photos.`
+                    : "Read authentic feedback and batch formulation photos from makers across India.",
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "browse",
+                  avgRating:
+                    list.length > 0
+                      ? (list.reduce((acc, r) => acc + (r.rating || 5), 0) / list.length).toFixed(1)
+                      : null,
+                  count: list.length,
+                }),
+                badge: "Student Reviews",
+                ratingLabel:
+                  list.length > 0
+                    ? (list.reduce((acc, r) => acc + (r.rating || 5), 0) / list.length).toFixed(1)
+                    : "5.0",
+              },
+              {
+                id: "home-reviews-write",
+                tabLabel: "Ask for Review",
+                hint: "Send to students — opens the 1-minute review form directly.",
+                path: buildReviewsSharePath({ write: true }),
+                title: "Write a Review — Charan Organics Academy",
+                description: "Share your rating, feedback, and batch photos in under a minute.",
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "write",
+                }),
+                badge: "Quick Review Form",
+                statsLine: "1-min form",
+              },
+            ]}
+            className="rounded-full bg-white/10 hover:bg-white/20 text-cream px-3.5 py-2 text-xs font-bold border border-white/10"
+            iconSize={13}
+          />
+
           <Link
-            href="/testimonials"
+            href="/reviews"
             className="inline-flex items-center gap-1 rounded-full bg-white/10 hover:bg-white/20 text-cream px-3.5 py-2 text-xs font-bold transition border border-white/10"
           >
-            <span>View All</span>
+            <span>{displayTotal > 0 ? `See All (${displayTotal.toLocaleString("en-IN")})` : "See All"}</span>
             <ArrowRight size={13} />
           </Link>
 
@@ -271,15 +397,23 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
         <div className="relative">
           <div
             ref={scrollContainerRef}
-            className="flex gap-4 sm:gap-6 overflow-x-auto pb-4 scroll-smooth snap-x snap-mandatory -mx-4 px-4 sm:mx-0 sm:px-0"
+            onTouchStart={() => setIsAutoPaused(true)}
+            onTouchEnd={() => setIsAutoPaused(false)}
+            className="flex items-stretch gap-4 sm:gap-6 overflow-x-auto pb-2 scroll-smooth snap-x snap-proximity scrollbar-hide -mx-4 px-4 sm:mx-0 sm:px-0"
           >
             {list.map((item, idx) => {
               const hasImages = Array.isArray(item.images) && item.images.length > 0;
+              const quoteParts = splitReviewQuote(item.quote);
+              const cardKey = item.id || `${item.name}-${idx}`;
+              const isExpanded = Boolean(expandedIds[cardKey]);
+              const isLong =
+                quoteParts.primary.length > 105 ||
+                (quoteParts.telugu?.length ?? 0) > 95;
 
               return (
                 <div
-                  key={item.id || `${item.name}-${idx}`}
-                  className={`w-[85vw] sm:w-[360px] md:w-[380px] snap-center shrink-0 rounded-2xl p-5 sm:p-6 border flex flex-col justify-between transition-all duration-300 hover:border-emerald-400/40 ${
+                  key={cardKey}
+                  className={`w-[85vw] sm:w-[360px] md:w-[380px] snap-start shrink-0 rounded-2xl p-5 border flex flex-col justify-between gap-4 min-h-[225px] transition-all duration-300 hover:border-emerald-400/40 ${
                     item.isNew
                       ? "bg-emerald-500/20 border-emerald-400/50 shadow-lg ring-1 ring-emerald-400/30"
                       : "bg-white/[0.07] border-white/10 shadow-md backdrop-blur-xs"
@@ -305,10 +439,39 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
                       )}
                     </div>
 
-                    {/* Quote text */}
-                    <p className="text-xs sm:text-sm leading-relaxed text-cream/95 italic">
-                      &ldquo;{item.quote}&rdquo;
-                    </p>
+                    {/* Quote text — cleanly clamped to uniform height with Read more toggle */}
+                    <div className="space-y-2">
+                      <p
+                        className={`text-xs sm:text-sm leading-relaxed text-cream/95 italic whitespace-pre-line ${
+                          isExpanded ? "" : "line-clamp-3"
+                        }`}
+                      >
+                        &ldquo;{quoteParts.primary}&rdquo;
+                      </p>
+                      {quoteParts.telugu && (
+                        <div className="rounded-xl bg-white/[0.06] border border-white/10 px-3 py-2 space-y-0.5">
+                          <span className="inline-block text-[9px] font-black uppercase tracking-wider text-emerald-300">
+                            తెలుగు
+                          </span>
+                          <p
+                            className={`text-xs leading-relaxed text-cream/90 whitespace-pre-line ${
+                              isExpanded ? "" : "line-clamp-2"
+                            }`}
+                          >
+                            {quoteParts.telugu}
+                          </p>
+                        </div>
+                      )}
+                      {isLong && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpanded(cardKey)}
+                          className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 underline underline-offset-2 cursor-pointer"
+                        >
+                          {isExpanded ? "Show less" : "See more"}
+                        </button>
+                      )}
+                    </div>
 
                     {/* Uploaded Photos Gallery (if any) */}
                     {hasImages && (
@@ -339,7 +502,7 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
                   </div>
 
                   {/* Author Footer */}
-                  <div className="mt-4 pt-3 border-t border-white/10 flex items-center gap-3">
+                  <div className="pt-3 border-t border-white/10 flex items-center gap-3">
                     <div className="grid size-10 place-items-center rounded-full bg-emerald-500 text-white font-black text-xs shrink-0 shadow-md">
                       {item.avatar}
                     </div>
@@ -363,6 +526,33 @@ export function TestimonialsSection({ initialReviews = [] }: TestimonialsSection
             <span className="text-[11px] font-bold text-cream/60">
               👈 Swipe cards to read more reviews 👉
             </span>
+          </div>
+
+          {/* Dedicated Reviews Page CTA */}
+          <div className="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center justify-center sm:justify-between gap-3">
+            <p className="text-xs text-cream/70 text-center sm:text-left">
+              Want to browse more student reviews or share yours properly?
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <Link
+                href="/reviews"
+                className="inline-flex items-center gap-1.5 rounded-full bg-white text-forest hover:bg-emerald-50 px-5 py-2.5 text-xs font-black shadow-md transition active:scale-[0.98]"
+              >
+                <span>
+                  {displayTotal > list.length
+                    ? `See All ${displayTotal.toLocaleString("en-IN")} Reviews`
+                    : "See More Reviews"}
+                </span>
+                <ArrowRight size={14} />
+              </Link>
+              <Link
+                href="/reviews#give-review"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-white/10 hover:bg-white/20 text-white px-4 py-2.5 text-xs font-bold transition active:scale-[0.98]"
+              >
+                <Plus size={14} />
+                <span>Give a Review</span>
+              </Link>
+            </div>
           </div>
         </div>
       )}

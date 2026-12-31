@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, FileText, GraduationCap, Home, Info, Mail, Menu, Moon, Newspaper, Search, ShieldCheck, Sun, Users2, UserRound, X } from "lucide-react";
+import { BookOpen, FileText, GraduationCap, Home, Info, Mail, Menu, MessageSquareHeart, Moon, Newspaper, Search, ShieldCheck, Sun, Users2, UserRound, X } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -14,6 +14,7 @@ import { NotificationsPopover } from "@/components/notifications-popover";
 
 const links = [
   { href: "/courses", label: "Courses", icon: BookOpen },
+  { href: "/reviews", label: "Reviews", icon: MessageSquareHeart },
   { href: "/pdfs", label: "PDFs", icon: FileText },
   { href: "/about", label: "Academy", icon: Info },
   { href: "/blog", label: "Articles", icon: Newspaper },

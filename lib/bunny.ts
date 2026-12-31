@@ -4,8 +4,16 @@
  */
 
 const BUNNY_CDN_HOSTNAME = process.env.NEXT_PUBLIC_BUNNY_CDN_HOSTNAME ?? "";
-const BUNNY_LIBRARY_ID = process.env.NEXT_PUBLIC_BUNNY_LIBRARY_ID ?? "";
-const BUNNY_API_KEY = process.env.BUNNY_API_KEY ?? "";
+const BUNNY_LIBRARY_ID = process.env.NEXT_PUBLIC_BUNNY_LIBRARY_ID ?? "768113";
+
+export function getBunnyLibraryId(): string {
+  const lib = (process.env.NEXT_PUBLIC_BUNNY_LIBRARY_ID || "768113").trim();
+  return lib;
+}
+
+export function getBunnyStreamApiKey(): string {
+  return (process.env.BUNNY_STREAM_API_KEY || process.env.BUNNY_API_KEY || "").trim();
+}
 
 /**
  * Returns the Bunny Stream embed iframe URL.
@@ -15,7 +23,7 @@ export function getBunnyEmbedUrl(
   libraryId?: string,
   autoplay = false
 ): string {
-  const lib = libraryId ?? BUNNY_LIBRARY_ID ?? "";
+  const lib = (libraryId || BUNNY_LIBRARY_ID || "768113").trim();
   const base = `https://iframe.mediadelivery.net/embed/${lib}/${bunnyVideoId}`;
   const params = new URLSearchParams();
   if (autoplay) params.set("autoplay", "true");
@@ -42,14 +50,16 @@ export async function getBunnyLibraryStats(): Promise<{
   videoCount?: number;
   bandwidthUsed?: number;
 } | null> {
-  if (!BUNNY_API_KEY || !BUNNY_LIBRARY_ID) return null;
+  const apiKey = getBunnyStreamApiKey();
+  const libId = getBunnyLibraryId();
+  if (!apiKey || !libId) return null;
 
   try {
     const res = await fetch(
-      `https://api.bunny.net/videolibrary/${BUNNY_LIBRARY_ID}`,
+      `https://api.bunny.net/videolibrary/${libId}`,
       {
         headers: {
-          AccessKey: BUNNY_API_KEY,
+          AccessKey: apiKey,
           Accept: "application/json",
         },
         next: { revalidate: 300 }, // Cache for 5 minutes

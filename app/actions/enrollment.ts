@@ -344,7 +344,7 @@ export async function approveEnrollment(requestId: string) {
       await createUserNotification(
         request.user_id,
         "Course Access Approved! 🎉",
-        `Your payment for "${request.course_title || "your course"}" has been verified! You now have full access to watch lessons and download formulation notes.`,
+        `Your payment for "${request.course_title || "your course"}" has been verified! You now have full access to watch lessons and view formulation notes.`,
         "/dashboard/courses"
       );
     } catch (notifErr) {

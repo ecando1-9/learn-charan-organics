@@ -65,7 +65,7 @@ export function CourseCard({ course }: { course: Course }) {
     <Link
       href={destinationUrl}
       onClick={handleClick}
-      className={`group relative flex flex-col min-w-0 overflow-hidden rounded-2xl sm:rounded-3xl border transition-all duration-300 hover:-translate-y-1 hover:shadow-glass ${
+      className={`group relative flex h-full flex-col min-w-0 overflow-hidden rounded-2xl sm:rounded-3xl border transition-all duration-300 hover:-translate-y-1 hover:shadow-glass ${
         isEnrolled
           ? "border-emerald-500/40 bg-emerald-500/5 shadow-soft dark:border-emerald-500/30 dark:bg-emerald-950/20"
           : isPending
@@ -83,71 +83,75 @@ export function CourseCard({ course }: { course: Course }) {
         </div>
       )}
 
-      {/* Thumbnail Aspect Ratio */}
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
+      {/* Edge-to-Edge Uniform Thumbnail — zero left/right space, aligned rows */}
+      <div className="relative aspect-square w-full overflow-hidden bg-linen/50 dark:bg-black/30">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={imgSrc}
           alt={course.title}
           onError={() => setImgSrc(fallbackThumb)}
-          className="h-full w-full object-cover transition duration-700 group-hover:scale-105"
+          className="block h-full w-full object-cover object-center transition duration-500 group-hover:scale-[1.03]"
         />
+      </div>
 
-        {/* Category Pill */}
-        <span className="absolute left-2 top-2 sm:left-3 sm:top-3 rounded-full bg-black/60 px-2 py-0.5 sm:px-3 sm:py-1 text-[10px] sm:text-xs font-bold text-white backdrop-blur-md truncate max-w-[60%]">
-          {course.category}
-        </span>
+      {/* Card Details — uniform row baselines so sibling cards always align */}
+      <div className="flex flex-1 flex-col p-3 sm:p-5 gap-2 sm:gap-3">
+        {/* Tags & Status Row — placed cleanly BELOW thumbnail so image is 100% visible */}
+        <div className="flex flex-wrap items-center gap-1.5 min-h-[24px]">
+          <span
+            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 sm:px-2.5 text-[10px] sm:text-[11px] font-black shrink-0 ${
+              isEnrolled
+                ? "bg-emerald-700 text-white"
+                : isPending
+                ? "bg-amber-500 text-white"
+                : hasActivePayment
+                ? "bg-sky-600 text-white"
+                : isUpcoming
+                ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white shadow-xs"
+                : isFree
+                ? "bg-emerald-600 text-white"
+                : "bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+            }`}
+          >
+            {isEnrolled ? (
+              "Enrolled"
+            ) : isPending ? (
+              <>
+                <Clock size={10} /> Pending
+              </>
+            ) : hasActivePayment ? (
+              <>
+                <Clock size={10} /> Payment Active
+              </>
+            ) : isUpcoming ? (
+              <>
+                <Sparkles size={10} /> Pre-Booking Open
+              </>
+            ) : isFree ? (
+              "Free Class"
+            ) : (
+              "Premium"
+            )}
+          </span>
 
-        {/* Status Pill Badge */}
-        <span
-          className={`absolute right-2 top-2 sm:right-3 sm:top-3 rounded-full px-2 py-0.5 sm:px-3 sm:py-1 text-[10px] sm:text-xs font-black backdrop-blur-md shadow-sm flex items-center gap-1 ${
-            isEnrolled
-              ? "bg-emerald-700 text-white border border-emerald-400/40"
-              : isPending
-              ? "bg-amber-500 text-white border border-amber-400/50"
-              : hasActivePayment
-              ? "bg-sky-600 text-white border border-sky-400/50"
-              : isUpcoming
-              ? "bg-gradient-to-r from-amber-500 to-orange-500 text-white border border-amber-300/40 shadow-md"
-              : isFree
-              ? "bg-emerald-600 text-white"
-              : "bg-amber-500 text-white"
-          }`}
-        >
-          {isEnrolled ? (
-            "Enrolled ✅"
-          ) : isPending ? (
-            <>
-              <Clock size={11} /> Request Pending
-            </>
-          ) : hasActivePayment ? (
-            <>
-              <Clock size={11} /> Payment Active
-            </>
-          ) : isUpcoming ? (
-            <>
-              <Sparkles size={11} /> Pre-Booking Open
-            </>
-          ) : isFree ? (
-            "Free Class"
-          ) : (
-            "Premium"
-          )}
-        </span>
+          {course.category &&
+            course.category.trim().toLowerCase() !== course.title.trim().toLowerCase() && (
+              <span className="inline-flex items-center rounded-full bg-forest/8 dark:bg-white/10 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-forest/80 dark:text-cream/80 truncate max-w-full">
+                {course.category}
+              </span>
+            )}
+        </div>
 
         {/* Launch Date Tag for Upcoming Courses */}
         {isUpcoming && formattedLaunch && (
-          <div className="absolute bottom-2 left-2 sm:bottom-2.5 sm:left-2.5 rounded-xl bg-black/75 backdrop-blur-md text-amber-300 px-2.5 py-1 text-[10px] sm:text-xs font-black flex items-center gap-1 border border-amber-400/30">
-            <Calendar size={12} className="text-amber-400" />
+          <div className="inline-flex w-fit items-center gap-1 rounded-lg bg-amber-500/10 border border-amber-500/25 px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-amber-800 dark:text-amber-300">
+            <Calendar size={11} className="text-amber-500 shrink-0" />
             <span>Launches {formattedLaunch}</span>
           </div>
         )}
-      </div>
 
-      {/* Card Details */}
-      <div className="flex flex-1 flex-col justify-between p-3 sm:p-5 space-y-2 sm:space-y-4">
         <div className="space-y-1">
-          <h3 className="line-clamp-2 text-xs sm:text-base font-black text-forest dark:text-cream leading-snug sm:leading-tight">
+          <h3 className="line-clamp-2 min-h-[2.15rem] sm:min-h-[2.6rem] text-xs sm:text-base font-black text-forest dark:text-cream leading-snug sm:leading-tight">
             {course.title}
           </h3>
           <p className="hidden sm:block text-xs text-ink/60 dark:text-cream/60 truncate">
@@ -160,8 +164,8 @@ export function CourseCard({ course }: { course: Course }) {
           )}
         </div>
 
-        {/* Metadata */}
-        <div className="flex items-center gap-2 text-[10px] sm:text-xs font-semibold text-ink/65 dark:text-cream/65">
+        {/* Metadata — anchored cleanly above footer */}
+        <div className="mt-auto flex items-center gap-2 pt-1 text-[10px] sm:text-xs font-semibold text-ink/65 dark:text-cream/65">
           {isUpcoming ? (
             <span className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold">
               <Sparkles className="size-3 sm:size-4 shrink-0" />
@@ -181,7 +185,7 @@ export function CourseCard({ course }: { course: Course }) {
         </div>
 
         {/* Price & CTA Footer */}
-        <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:justify-between border-t border-forest/10 dark:border-white/10 pt-2.5 sm:pt-4 mt-auto">
+        <div className="flex flex-col items-stretch gap-2.5 sm:flex-row sm:items-center sm:justify-between border-t border-forest/10 dark:border-white/10 pt-2.5 sm:pt-3.5">
           <div className="text-xs sm:text-base font-black text-forest dark:text-cream">
             {isEnrolled ? (
               <span className="text-emerald-700 dark:text-emerald-400 text-[11px] sm:text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap">
@@ -221,7 +225,7 @@ export function CourseCard({ course }: { course: Course }) {
           >
             {isEnrolled
               ? isUpcoming
-                ? "Enrolled ✅"
+                ? "View Details →"
                 : "Start Learning →"
               : isPending
               ? "Pending • WhatsApp →"

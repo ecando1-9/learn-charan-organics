@@ -2,15 +2,22 @@
 
 import { useState } from "react";
 import {
-  Star, Eye, EyeOff, Trash2, CheckCircle2, MessageSquareHeart,
-  Image as ImageIcon, ExternalLink, Sparkles, Filter
+  Star, Eye, EyeOff, Trash2, MessageSquareHeart, Link2, Check, Share2, ExternalLink
 } from "lucide-react";
+import Link from "next/link";
 import type { StudentReview } from "@/lib/types";
 import { formatISTDate } from "@/lib/utils";
 import {
   toggleReviewPublishedAction,
   deleteReviewAction,
 } from "@/app/actions/testimonials";
+import { ShareTriggerButton } from "@/components/share/share-sheet";
+import {
+  buildAbsoluteShareUrl,
+  buildReviewsShareMessage,
+  buildReviewsSharePath,
+  copyTextToClipboard,
+} from "@/lib/share";
 
 export function ReviewsClient({
   initialReviews,
@@ -20,6 +27,26 @@ export function ReviewsClient({
   const [reviews, setReviews] = useState<StudentReview[]>(initialReviews);
   const [filter, setFilter] = useState<"all" | "published" | "hidden" | "with-images">("all");
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<"browse" | "write" | null>(null);
+
+  const publishedReviews = reviews.filter((r) => r.published);
+  const avgPublished =
+    publishedReviews.length > 0
+      ? (
+          publishedReviews.reduce((acc, r) => acc + (r.rating || 5), 0) /
+          publishedReviews.length
+        ).toFixed(1)
+      : null;
+
+  async function handleQuickCopy(kind: "browse" | "write") {
+    const path =
+      kind === "write" ? buildReviewsSharePath({ write: true }) : buildReviewsSharePath();
+    const ok = await copyTextToClipboard(buildAbsoluteShareUrl(path, true));
+    if (ok) {
+      setCopiedKey(kind);
+      setTimeout(() => setCopiedKey(null), 2000);
+    }
+  }
 
   const filteredReviews = reviews.filter((r) => {
     if (filter === "published") return r.published;
@@ -99,6 +126,101 @@ export function ReviewsClient({
               {tab.label}
             </button>
           ))}
+        </div>
+      </div>
+
+      {/* Share Reviews Links Bar */}
+      <div className="rounded-2xl border border-emerald-500/20 bg-emerald-50/60 dark:bg-emerald-950/20 p-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h2 className="text-sm font-black text-forest dark:text-cream flex items-center gap-1.5">
+            <Share2 size={15} className="text-leaf" /> Shareable Review Links
+          </h2>
+          <p className="text-xs text-moss dark:text-cream/65 mt-0.5">
+            Send the read link to new buyers for trust, or send the direct form link to students to collect reviews.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleQuickCopy("browse")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-forest/15 bg-white dark:bg-white/10 px-3.5 py-2 text-xs font-bold text-forest dark:text-cream hover:bg-forest/5 transition cursor-pointer"
+          >
+            {copiedKey === "browse" ? (
+              <Check size={14} className="text-emerald-600" />
+            ) : (
+              <Link2 size={14} className="text-leaf" />
+            )}
+            <span>{copiedKey === "browse" ? "Copied /reviews!" : "Copy /reviews Link"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleQuickCopy("write")}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-white dark:bg-white/10 px-3.5 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 transition cursor-pointer"
+          >
+            {copiedKey === "write" ? (
+              <Check size={14} className="text-emerald-600" />
+            ) : (
+              <MessageSquareHeart size={14} className="text-emerald-600" />
+            )}
+            <span>
+              {copiedKey === "write" ? "Copied Form Link!" : "Copy Ask-for-Review Link"}
+            </span>
+          </button>
+
+          <ShareTriggerButton
+            label="Share & QR"
+            heading="Share Reviews Page"
+            options={[
+              {
+                id: "admin-reviews-browse",
+                tabLabel: "Read Reviews",
+                hint: "Best for new learners checking reviews before enrolling.",
+                path: buildReviewsSharePath(),
+                title: "Student Reviews — Charan Organics Academy",
+                description:
+                  publishedReviews.length > 0 && avgPublished
+                    ? `Rated ${avgPublished}/5 across ${publishedReviews.length} student reviews.`
+                    : "Read authentic student reviews & formulation photos.",
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "browse",
+                  avgRating: avgPublished,
+                  count: publishedReviews.length,
+                }),
+                badge: "Student Reviews",
+                ratingLabel: avgPublished || "5.0",
+                useCanonical: true,
+              },
+              {
+                id: "admin-reviews-write",
+                tabLabel: "Ask for Review",
+                hint: "Send to students — opens the 1-minute review form immediately.",
+                path: buildReviewsSharePath({ write: true }),
+                title: "Write a Review — Charan Organics Academy",
+                description: "Share your rating, feedback, and batch photos in under a minute.",
+                message: buildReviewsShareMessage({
+                  url: "{{URL}}",
+                  mode: "write",
+                }),
+                badge: "Quick Review Form",
+                statsLine: "1-min form",
+                useCanonical: true,
+              },
+            ]}
+            className="rounded-xl bg-forest hover:bg-leaf text-white px-4 py-2 text-xs font-bold shadow-sm"
+            iconSize={14}
+          />
+
+          <Link
+            href="/reviews"
+            target="_blank"
+            className="inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-bold text-moss hover:text-forest dark:text-cream/70 dark:hover:text-cream transition"
+          >
+            <span>Open Page</span>
+            <ExternalLink size={13} />
+          </Link>
         </div>
       </div>
 
