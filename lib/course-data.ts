@@ -101,7 +101,7 @@ function buildCourse(course: DbCourse, categoryName: string, modules: Module[] =
     students: 0,
     duration: course.duration_minutes > 0 ? `${course.duration_minutes} min` : "Video lesson",
     level: toLevel(course.level),
-    language: course.language,
+    language: !course.language || course.language.trim().toLowerCase() === "english" ? "Telugu" : course.language,
     price: basePrice,
     isFree,
     price1Year: course.price_1year_inr ? Number(course.price_1year_inr) : undefined,
