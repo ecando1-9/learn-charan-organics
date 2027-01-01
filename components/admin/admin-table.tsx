@@ -29,7 +29,8 @@ import {
 
 export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
   const { jobs: bunnyJobs } = useBunnyUploads();
-  const [activeTab, setActiveTab] = useState<"all" | "upcoming" | "paid" | "free" | "hidden">("all");
+  const [activeTab, setActiveTab] = useState<"all" | "visible" | "upcoming" | "paid" | "free" | "hidden">("all");
+  const [sortBy, setSortBy] = useState<"visible-first" | "alpha-asc" | "alpha-desc" | "newest" | "updated">("visible-first");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -50,18 +51,37 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
   }
 
   const upcomingCount = courses.filter((c) => c.availability_status === "upcoming").length;
+  const visibleCount = courses.filter((c) => Boolean(c.published)).length;
   const hiddenCount = courses.filter((c) => !c.published).length;
   const freeCount = courses.filter((c) => Boolean((c as any).is_free) || Number(c.price_inr) === 0).length;
   const paidCount = courses.filter((c) => !Boolean((c as any).is_free) && Number(c.price_inr) > 0 && c.availability_status !== "upcoming").length;
 
-  const filteredCourses = courses.filter((c) => {
-    if (activeTab === "hidden") return !c.published;
-    if (activeTab === "upcoming") return c.availability_status === "upcoming";
-    const isFree = Boolean((c as any).is_free) || Number(c.price_inr) === 0;
-    if (activeTab === "paid") return !isFree && c.availability_status !== "upcoming";
-    if (activeTab === "free") return isFree;
-    return true;
-  });
+  const filteredCourses = courses
+    .filter((c) => {
+      if (activeTab === "visible") return Boolean(c.published);
+      if (activeTab === "hidden") return !c.published;
+      if (activeTab === "upcoming") return c.availability_status === "upcoming";
+      const isFree = Boolean((c as any).is_free) || Number(c.price_inr) === 0;
+      if (activeTab === "paid") return !isFree && c.availability_status !== "upcoming";
+      if (activeTab === "free") return isFree;
+      return true;
+    })
+    .sort((a, b) => {
+      if (sortBy === "alpha-asc") return a.title.localeCompare(b.title);
+      if (sortBy === "alpha-desc") return b.title.localeCompare(a.title);
+      if (sortBy === "newest") {
+        return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+      }
+      if (sortBy === "updated") {
+        const aTime = new Date((a as any).updated_at || a.created_at || 0).getTime();
+        const bTime = new Date((b as any).updated_at || b.created_at || 0).getTime();
+        return bTime - aTime;
+      }
+      // Default: visible (published) first, hidden last; then newest created
+      const visDiff = Number(Boolean(b.published)) - Number(Boolean(a.published));
+      if (visDiff !== 0) return visDiff;
+      return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+    });
 
   const allFilteredSelected =
     filteredCourses.length > 0 && filteredCourses.every((c) => selectedIds.has(c.id));
@@ -156,6 +176,17 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             All Courses ({courses.length})
           </button>
           <button
+            onClick={() => setActiveTab("visible")}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+              activeTab === "visible"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "text-ink/60 dark:text-cream/60 hover:text-emerald-600"
+            }`}
+          >
+            <Eye size={14} />
+            <span>Visible ({visibleCount})</span>
+          </button>
+          <button
             onClick={() => setActiveTab("upcoming")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
               activeTab === "upcoming"
@@ -205,6 +236,19 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+            aria-label="Sort courses"
+            className="rounded-xl border border-forest/15 bg-white dark:bg-[#0d1f17] px-3 py-2 text-xs font-bold text-forest dark:text-cream outline-none focus:border-emerald-500 cursor-pointer"
+          >
+            <option value="visible-first">Sort: Visible First</option>
+            <option value="alpha-asc">Sort: Name (A → Z)</option>
+            <option value="alpha-desc">Sort: Name (Z → A)</option>
+            <option value="newest">Sort: Newest Created</option>
+            <option value="updated">Sort: Last Edited</option>
+          </select>
+
           <button
             type="button"
             onClick={() => {
