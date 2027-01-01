@@ -204,35 +204,15 @@ export async function GET(
 
       const enrollment = await resolveEnrollmentWithRequestFallback(admin, rawEnrollment);
 
-      let hasApprovedRequest = false;
-      if (!enrollment) {
-        const { data: reqs } = await admin
-          .from("lms_enrollment_requests")
-          .select("id, status, course_ids, selected_all")
-          .eq("user_id", user.id)
-          .in("status", ["approved", "active"]);
-
-        hasApprovedRequest = Boolean(
-          (reqs ?? []).some(
-            (r: any) =>
-              r.selected_all ||
-              (Array.isArray(r.course_ids) && r.course_ids.includes(course.id))
-          )
-        );
-      }
-
-      if (
-        !hasApprovedRequest &&
-        (!enrollment || enrollment.status !== "active" || isEnrollmentExpired(enrollment))
-      ) {
+      if (!enrollment || enrollment.status !== "active" || isEnrollmentExpired(enrollment)) {
         const isExpired = Boolean(
           enrollment && (enrollment.status === "expired" || isEnrollmentExpired(enrollment))
         );
         return NextResponse.json(
           {
             error: isExpired
-              ? "Your access to this course has expired. Please re-enroll to view formulation PDFs."
-              : "Access restricted. Only enrolled students can view formulation notes and PDFs for this course.",
+              ? "Your access to this course has expired. Please enroll again to access this PDF."
+              : "Please enroll in this course to access this PDF.",
           },
           { status: 403 }
         );

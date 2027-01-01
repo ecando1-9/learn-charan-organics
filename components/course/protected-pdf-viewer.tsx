@@ -28,8 +28,6 @@ import {
   subscribeSavedPdfChanges,
 } from "@/lib/saved-pdfs-sync";
 
-const clientPdfBytesCache = new Map<string, { bytes: Uint8Array; expiresAt: number }>();
-
 export interface ProtectedPdfViewerModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -138,46 +136,31 @@ export function ProtectedPdfViewerModal({
       let loadedBytes: Uint8Array | null = null;
 
       try {
-        const cacheKey = `${courseSlug}::${pdfId}`;
-        const cached = clientPdfBytesCache.get(cacheKey);
-        let pdfBytes: Uint8Array;
+        const res = await fetch(
+          `/api/courses/${encodeURIComponent(courseSlug)}/pdf?id=${encodeURIComponent(pdfId)}`,
+          { credentials: "include", cache: "no-store" }
+        );
 
-        if (cached && Date.now() < cached.expiresAt) {
-          // Copy because pdfjs transfers the buffer to its worker
-          pdfBytes = cached.bytes.slice();
-        } else {
-          const res = await fetch(
-            `/api/courses/${encodeURIComponent(courseSlug)}/pdf?id=${encodeURIComponent(pdfId)}`,
-            { credentials: "include" }
-          );
-
-          if (!res.ok) {
-            let errText = "Could not load this formulation PDF.";
-            try {
-              const json = await res.json();
-              if (json?.error) errText = json.error;
-            } catch {
-              // ignore non-json
-            }
-            if (!cancelled) {
-              setErrorStatus(res.status);
-              setErrorMsg(errText);
-              setLoading(false);
-            }
-            return;
+        if (!res.ok) {
+          let errText = "Please enroll in this course to access this PDF.";
+          try {
+            const json = await res.json();
+            if (json?.error) errText = json.error;
+          } catch {
+            // ignore non-json
           }
-
-          const buffer = await res.arrayBuffer();
-          if (cancelled) return;
-          const rawBytes = new Uint8Array(buffer);
-          if (rawBytes.byteLength <= 15 * 1024 * 1024) {
-            clientPdfBytesCache.set(cacheKey, {
-              bytes: rawBytes,
-              expiresAt: Date.now() + 5 * 60 * 1000,
-            });
+          if (!cancelled) {
+            setErrorStatus(res.status);
+            setErrorMsg(errText);
+            setLoading(false);
           }
-          pdfBytes = rawBytes.slice();
+          return;
         }
+
+        const buffer = await res.arrayBuffer();
+        if (cancelled) return;
+        const rawBytes = new Uint8Array(buffer);
+        const pdfBytes = rawBytes.slice();
 
         // Keep an untouched copy in case we need the native browser PDF fallback
         loadedBytes = pdfBytes.slice();
