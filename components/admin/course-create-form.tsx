@@ -1281,6 +1281,8 @@ function CourseModal({
 }) {
   const [uploadingPdf, setUploadingPdf] = useState(false);
   const [uploadingThumb, setUploadingThumb] = useState(false);
+  const [thumbOptimization, setThumbOptimization] = useState<string | null>(null);
+  const [pdfOptimization, setPdfOptimization] = useState<string | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [portalReady, setPortalReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1296,6 +1298,7 @@ function CourseModal({
 
     setUploadingThumb(true);
     setUploadError(null);
+    setThumbOptimization(null);
 
     const formData = new FormData();
     formData.append("file", file);
@@ -1306,8 +1309,20 @@ function CourseModal({
 
     if (res.success && res.url) {
       setters.setThumbnailUrl(res.url);
+      if (typeof res.originalSizeBytes === "number" && typeof res.sizeBytes === "number") {
+        const origMb = (res.originalSizeBytes / (1024 * 1024)).toFixed(2);
+        const newMb = (res.sizeBytes / (1024 * 1024)).toFixed(2);
+        const savedBytes = Math.max(0, res.originalSizeBytes - res.sizeBytes);
+        const savedMb = (savedBytes / (1024 * 1024)).toFixed(2);
+        const pct = res.savedPercent ?? 0;
+        setThumbOptimization(
+          savedBytes > 0
+            ? `Optimized: ${origMb} MB → ${newMb} MB (saved ${savedMb} MB · ${pct}%)`
+            : `Uploaded: ${newMb} MB (already optimized)`
+        );
+      }
     } else {
-      setUploadError(res.error || "Failed to upload thumbnail to Cloudinary.");
+      setUploadError(res.error || "Failed to upload thumbnail to Cloudflare R2.");
     }
   }
 
@@ -1317,8 +1332,11 @@ function CourseModal({
 
     setUploadingPdf(true);
     setUploadError(null);
+    setPdfOptimization(null);
     const uploadedItems: PdfMaterialItem[] = [];
     const errors: string[] = [];
+    let totalOrigBytes = 0;
+    let totalNewBytes = 0;
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
@@ -1338,15 +1356,23 @@ function CourseModal({
 
         const fileUrl = data.url || data.fileUrl;
         if (fileUrl) {
+          const origBytes = Number(data.originalSizeBytes ?? file.size ?? 0);
+          const finalBytes = Number(data.sizeBytes ?? data.fileSize ?? file.size ?? 0);
+          totalOrigBytes += origBytes;
+          totalNewBytes += finalBytes;
           const rawName = file.name.replace(/\.[^/.]+$/, "");
           const cleanName = rawName.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-          const sizeKb = file.size ? `${(file.size / 1024).toFixed(0)} KB` : undefined;
+          const sizeLabel = finalBytes
+            ? finalBytes >= 1024 * 1024
+              ? `${(finalBytes / (1024 * 1024)).toFixed(2)} MB`
+              : `${(finalBytes / 1024).toFixed(0)} KB`
+            : undefined;
           uploadedItems.push({
             id: `pdf_up_${Date.now()}_${i}`,
             title: cleanName || "Formulation Document",
             url: fileUrl,
             description: "",
-            size: sizeKb,
+            size: sizeLabel,
           });
         } else {
           throw new Error("No URL returned from upload response");
@@ -1365,6 +1391,18 @@ function CourseModal({
       setters.setPdfMaterials(merged);
       if (!fields.pdfUrl) {
         setters.setPdfUrl(merged[0]?.url || "");
+      }
+      if (totalNewBytes > 0) {
+        const origMb = (totalOrigBytes / (1024 * 1024)).toFixed(2);
+        const newMb = (totalNewBytes / (1024 * 1024)).toFixed(2);
+        const savedBytes = Math.max(0, totalOrigBytes - totalNewBytes);
+        const savedMb = (savedBytes / (1024 * 1024)).toFixed(2);
+        const pct = totalOrigBytes > 0 ? Math.round((savedBytes / totalOrigBytes) * 100) : 0;
+        setPdfOptimization(
+          savedBytes > 0
+            ? `Optimized PDF(s): ${origMb} MB → ${newMb} MB (saved ${savedMb} MB · ${pct}%)`
+            : `Uploaded PDF(s) to R2: ${newMb} MB (saved 0.00 MB · lossless)`
+        );
       }
     }
     setUploadingPdf(false);
@@ -1792,18 +1830,27 @@ function CourseModal({
                   className="inline-flex items-center gap-1.5 rounded-xl border border-forest/15 dark:border-white/15 px-3 py-1.5 text-xs font-bold bg-linen hover:bg-forest/10 dark:bg-white/10 text-forest dark:text-cream transition cursor-pointer disabled:opacity-50"
                 >
                   {uploadingThumb ? <Loader2 size={13} className="animate-spin text-leaf" /> : <Upload size={13} className="text-leaf" />}
-                  {uploadingThumb ? "Uploading to Cloudinary..." : "Upload Cover to Cloudinary"}
+                  {uploadingThumb ? "Optimizing & Uploading to R2..." : "Upload Cover to R2"}
                 </button>
                 {fields.thumbnailUrl && (
                   <button
                     type="button"
-                    onClick={() => setters.setThumbnailUrl("")}
+                    onClick={() => {
+                      setters.setThumbnailUrl("");
+                      setThumbOptimization(null);
+                    }}
                     className="text-xs text-red-500 hover:underline cursor-pointer"
                   >
                     Clear thumbnail
                   </button>
                 )}
               </div>
+              {thumbOptimization && (
+                <p className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 size={13} />
+                  {thumbOptimization}
+                </p>
+              )}
             </div>
           </Field>
 
@@ -1875,6 +1922,14 @@ function CourseModal({
                 </button>
               ))}
             </div>
+
+            {/* PDF Optimization Status */}
+            {pdfOptimization && (
+              <p className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 size={13} />
+                {pdfOptimization}
+              </p>
+            )}
 
             {/* PDF List */}
             {fields.pdfMaterials.length === 0 ? (

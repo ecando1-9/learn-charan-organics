@@ -1,6 +1,6 @@
 "use server";
 
-import { uploadImageToCloudinary, deleteFromCloudinary } from "@/lib/cloudinary";
+import { uploadImageToR2, deleteFromR2 } from "@/lib/r2";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -15,13 +15,29 @@ const ALLOWED_IMAGE_TYPES = new Set([
 ]);
 
 /**
- * Server action to securely upload promotional, banner, announcement or review images to Cloudinary.
- * Never exposes Cloudinary API secret to the client.
+ * Server action to securely upload promotional, banner, announcement or review images to Cloudflare R2.
+ * Automatically optimizes images to WebP before uploading.
  */
 export async function uploadImageAction(
   formData: FormData
-): Promise<{ success: boolean; url?: string; publicId?: string; error?: string }> {
+): Promise<{
+  success: boolean;
+  url?: string;
+  publicId?: string;
+  sizeBytes?: number;
+  originalSizeBytes?: number;
+  savedBytes?: number;
+  savedPercent?: number;
+  error?: string;
+}> {
   try {
+    // Require authenticated user before allowing any R2 upload
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return { success: false, error: "Authentication required to upload images." };
+    }
+
     const file = formData.get("file") as File | null;
     const folder = (formData.get("folder") as string) || "promotions";
 
@@ -47,12 +63,25 @@ export async function uploadImageAction(
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
-    const result = await uploadImageToCloudinary(buffer, sanitizedFolder);
+    const result = await uploadImageToR2(buffer, sanitizedFolder, {
+      mimeType: file.type,
+      fileName: file.name,
+    });
+
+    const savedBytes = Math.max(0, result.originalSizeBytes - result.sizeBytes);
+    const savedPercent =
+      result.originalSizeBytes > 0
+        ? Math.round((savedBytes / result.originalSizeBytes) * 100)
+        : 0;
 
     return {
       success: true,
       url: result.url,
       publicId: result.publicId,
+      sizeBytes: result.sizeBytes,
+      originalSizeBytes: result.originalSizeBytes,
+      savedBytes,
+      savedPercent,
     };
   } catch (err: any) {
     console.error("[uploadImageAction] Upload failed:", err);
@@ -64,7 +93,7 @@ export async function uploadImageAction(
 }
 
 /**
- * Server action to remove replaced or deleted images from Cloudinary.
+ * Server action to remove replaced or deleted images from Cloudflare R2.
  */
 export async function deleteImageAction(
   publicId: string
@@ -72,14 +101,19 @@ export async function deleteImageAction(
   try {
     if (!publicId) return { success: true };
 
-    // Check that user is authenticated or admin
+    // Prevent path traversal attacks
+    if (publicId.includes("..") || publicId.includes("\\")) {
+      return { success: false, error: "Invalid asset identifier." };
+    }
+
+    // Check that user is authenticated
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) {
       return { success: false, error: "Authentication required to delete image." };
     }
 
-    const res = await deleteFromCloudinary(publicId, "image");
+    const res = await deleteFromR2(publicId);
     return { success: res.success, error: res.error };
   } catch (err: any) {
     console.error("[deleteImageAction] Delete error:", err);

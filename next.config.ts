@@ -22,14 +22,14 @@ const securityHeaders = [
       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://iframe.mediadelivery.net https://cdn.jsdelivr.net https://sdk.cashfree.com",
       // Styles: self + inline
       "style-src 'self' 'unsafe-inline'",
-      // Images: self + Unsplash + Pexels + Pixabay + YouTube + Cloudinary + Bunny CDN + Cashfree + data URIs
-      "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://images.unsplash.com https://unsplash.com https://img.youtube.com https://res.cloudinary.com https://*.b-cdn.net https://i.ytimg.com https://*.cashfree.com",
+      // Images: self + Unsplash + Pexels + Pixabay + YouTube + Cloudflare R2 + Cloudinary (legacy) + Bunny CDN + Cashfree + data URIs
+      "img-src 'self' data: blob: https://images.pexels.com https://cdn.pixabay.com https://images.unsplash.com https://unsplash.com https://img.youtube.com https://media.charanorganics.com https://*.r2.dev https://*.r2.cloudflarestorage.com https://res.cloudinary.com https://*.b-cdn.net https://i.ytimg.com https://*.cashfree.com",
       // Fonts: self
       "font-src 'self' data:",
       // Iframes: self/blob for compatible PDF fallback + Bunny Stream embed + YouTube nocookie + Cashfree Checkout
       "frame-src 'self' blob: https://iframe.mediadelivery.net https://www.youtube-nocookie.com https://www.youtube.com https://sdk.cashfree.com https://api.cashfree.com https://sandbox.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com",
-      // API/fetch calls: self + Supabase + Bunny (including direct TUS video uploads) + Cashfree
-      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.bunny.net https://video.bunnycdn.com https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com`,
+      // API/fetch calls: self + Supabase + R2 + Bunny (including direct TUS video uploads) + Cashfree
+      `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://media.charanorganics.com https://*.r2.dev https://*.r2.cloudflarestorage.com https://api.bunny.net https://video.bunnycdn.com https://api.cashfree.com https://sandbox.cashfree.com https://sdk.cashfree.com https://payments.cashfree.com https://payments-test.cashfree.com`,
       // Media files (video/audio)
       "media-src 'self' blob: https://*.b-cdn.net",
       // Workers
@@ -98,6 +98,9 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "cdn.pixabay.com" },
       { protocol: "https", hostname: "images.unsplash.com" },
       { protocol: "https", hostname: "img.youtube.com" },
+      { protocol: "https", hostname: "media.charanorganics.com" },
+      { protocol: "https", hostname: "*.r2.dev" },
+      { protocol: "https", hostname: "*.r2.cloudflarestorage.com" },
       { protocol: "https", hostname: "res.cloudinary.com" },
       { protocol: "https", hostname: "*.b-cdn.net" },
     ],

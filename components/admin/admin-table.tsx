@@ -29,7 +29,29 @@ import {
 
 export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
   const { jobs: bunnyJobs } = useBunnyUploads();
-  const [activeTab, setActiveTab] = useState<"all" | "visible" | "upcoming" | "paid" | "free" | "hidden">("all");
+  type CourseFilter = "visible" | "upcoming" | "paid" | "free" | "hidden";
+  const [activeFilters, setActiveFilters] = useState<Set<CourseFilter>>(new Set());
+
+  function toggleFilter(filter: CourseFilter) {
+    setActiveFilters((prev) => {
+      const next = new Set(prev);
+      if (next.has(filter)) {
+        next.delete(filter);
+      } else {
+        // Visibility group: mutually exclusive
+        if (filter === "visible") next.delete("hidden");
+        if (filter === "hidden") next.delete("visible");
+        // Type group: mutually exclusive
+        if (filter === "upcoming" || filter === "paid" || filter === "free") {
+          next.delete("upcoming");
+          next.delete("paid");
+          next.delete("free");
+        }
+        next.add(filter);
+      }
+      return next;
+    });
+  }
   const [sortBy, setSortBy] = useState<"visible-first" | "alpha-asc" | "alpha-desc" | "newest" | "updated">("visible-first");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -58,12 +80,14 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
 
   const filteredCourses = courses
     .filter((c) => {
-      if (activeTab === "visible") return Boolean(c.published);
-      if (activeTab === "hidden") return !c.published;
-      if (activeTab === "upcoming") return c.availability_status === "upcoming";
+      if (activeFilters.size === 0) return true;
       const isFree = Boolean((c as any).is_free) || Number(c.price_inr) === 0;
-      if (activeTab === "paid") return !isFree && c.availability_status !== "upcoming";
-      if (activeTab === "free") return isFree;
+      const isUpcoming = c.availability_status === "upcoming";
+      if (activeFilters.has("visible") && !c.published) return false;
+      if (activeFilters.has("hidden") && c.published) return false;
+      if (activeFilters.has("upcoming") && !isUpcoming) return false;
+      if (activeFilters.has("paid") && (isFree || isUpcoming)) return false;
+      if (activeFilters.has("free") && !isFree) return false;
       return true;
     })
     .sort((a, b) => {
@@ -166,9 +190,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2 p-1.5 rounded-2xl bg-white dark:bg-white/5 border border-forest/10 dark:border-white/10 w-full sm:w-fit">
           <button
-            onClick={() => setActiveTab("all")}
+            onClick={() => setActiveFilters(new Set())}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "all"
+              activeFilters.size === 0
                 ? "bg-forest text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-ink dark:hover:text-cream"
             }`}
@@ -176,9 +200,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             All Courses ({courses.length})
           </button>
           <button
-            onClick={() => setActiveTab("visible")}
+            onClick={() => toggleFilter("visible")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "visible"
+              activeFilters.has("visible")
                 ? "bg-emerald-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-emerald-600"
             }`}
@@ -187,9 +211,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             <span>Visible ({visibleCount})</span>
           </button>
           <button
-            onClick={() => setActiveTab("upcoming")}
+            onClick={() => toggleFilter("upcoming")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "upcoming"
+              activeFilters.has("upcoming")
                 ? "bg-amber-500 text-white shadow-sm font-black"
                 : "text-ink/60 dark:text-cream/60 hover:text-amber-500"
             }`}
@@ -199,9 +223,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">{upcomingCount}</span>
           </button>
           <button
-            onClick={() => setActiveTab("paid")}
+            onClick={() => toggleFilter("paid")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "paid"
+              activeFilters.has("paid")
                 ? "bg-amber-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-amber-500"
             }`}
@@ -211,9 +235,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">{paidCount}</span>
           </button>
           <button
-            onClick={() => setActiveTab("free")}
+            onClick={() => toggleFilter("free")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "free"
+              activeFilters.has("free")
                 ? "bg-emerald-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-emerald-500"
             }`}
@@ -223,9 +247,9 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
             <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px]">{freeCount}</span>
           </button>
           <button
-            onClick={() => setActiveTab("hidden")}
+            onClick={() => toggleFilter("hidden")}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-              activeTab === "hidden"
+              activeFilters.has("hidden")
                 ? "bg-red-600 text-white shadow-sm"
                 : "text-ink/60 dark:text-cream/60 hover:text-red-500"
             }`}

@@ -553,48 +553,122 @@ export async function grantBulkCourseAccessByEmails({
           message: `Account found — ${validCourses.length} course(s) unlocked immediately (${formatDurationLabel(normalizedDuration)})${emailSendRes?.success ? " • Email sent" : ""}.`,
         });
       } else {
-        const preRes = await upsertPreEnrollmentWithDuration(admin, {
+        // Auto-create student account with generated password and send welcome credentials email
+        const finalPassword = generateRandomStudentPassword();
+        const studentName = email.split("@")[0];
+        const expiresAt = calculateExpiresAt(normalizedDuration, effectiveStartDate);
+
+        const { data: createdUser, error: createError } = await admin.auth.admin.createUser({
           email,
-          courseIds: validCourseIds,
-          grantedBy: adminUser.email || "Admin",
-          note: note || utrNumber || "Admin manual bulk grant",
-          durationDays: normalizedDuration,
+          password: finalPassword,
+          email_confirm: true,
+          user_metadata: {
+            full_name: studentName,
+            name: studentName,
+          },
         });
 
-        if (preRes.error) {
+        if (createError || !createdUser?.user) {
           results.push({
             email,
             accountExists: false,
             status: "error",
-            message: preRes.error,
+            message: `Failed to create account: ${createError?.message || "Unknown error"}`,
           });
           continue;
         }
 
-        savePreEnrollmentMetaFallback(email, {
-          utrNumber,
-          amountInr: cleanAmount,
-          note: note || "Admin manual bulk grant",
+        const newUserId = createdUser.user.id;
+
+        await admin.from("lms_profiles").upsert(
+          {
+            id: newUserId,
+            email,
+            full_name: studentName,
+            role: getDefaultLmsRole(email),
+          },
+          { onConflict: "id" }
+        );
+
+        const upsertRes = await upsertEnrollmentsWithExpiry(admin, {
+          userId: newUserId,
+          courseIds: validCourseIds,
+          enrolledAt: effectiveStartDate,
+          expiresAt,
+          amountByCourse,
         });
 
-        const inviteRes = await sendCoursePreEnrollmentInviteEmail({
+        if (upsertRes.error) {
+          results.push({
+            email,
+            accountExists: true,
+            status: "error",
+            message: `Account created, but enrollment failed: ${upsertRes.error}`,
+          });
+          continue;
+        }
+
+        await logManualGrantToPaymentRecords(admin, {
+          userId: newUserId,
+          courses: validCourses.map((c) => ({
+            id: c.id,
+            title: c.title,
+            durationDays: normalizedDuration,
+          })),
+          utrNumber,
+          amountInr: cleanAmount,
+          adminNote: note || utrNumber || "Admin manual bulk grant (auto-created)",
+          upiId: "Admin Grant",
+          reviewedBy: adminUser.id,
+          grantedAt: effectiveStartDate,
+        });
+
+        const durationText = normalizedDuration
+          ? ` Valid for ${formatDurationLabel(normalizedDuration)}.`
+          : "";
+
+        for (const course of validCourses) {
+          try {
+            await createUserNotification(
+              newUserId,
+              "Welcome to Charan Organics Academy! 🎉",
+              `Your account has been created with access to "${course.title}".${durationText} Start watching the workshop lessons now!`,
+              `/learn/${course.slug}/main-video`
+            );
+          } catch {
+            // ignore notification error
+          }
+        }
+
+        await admin.from("lms_pre_enrollments").delete().ilike("email", email);
+
+        const appUrl =
+          process.env.NEXT_PUBLIC_APP_URL ||
+          (process.env.NODE_ENV === "development"
+            ? "http://localhost:3000"
+            : "https://learn.charanorganics.com");
+
+        const welcomeEmailRes = await sendStudentWelcomeCredentialsEmail({
           studentEmail: email,
+          studentName,
+          password: finalPassword,
           courses: validCourses.map((c) => ({
             id: c.id,
             title: c.title,
             slug: c.slug,
-            durationLabel: formatDurationLabel(normalizedDuration),
           })),
-          note: utrNumber?.trim() || note?.trim(),
+          appUrl,
+          adminNote: note || utrNumber,
         }).catch(() => ({ success: false }));
 
         results.push({
           email,
-          accountExists: false,
-          status: "pre_enrolled",
-          message: inviteRes?.success
-            ? `Not registered yet — pre-enrolled & invite email sent (${formatDurationLabel(normalizedDuration)} starts on signup).`
-            : `Not registered yet — pre-enrolled (${formatDurationLabel(normalizedDuration)} starts on signup).`,
+          accountExists: true,
+          status: "granted",
+          expiresAt,
+          message: welcomeEmailRes?.success
+            ? `Account auto-created, ${validCourses.length} course(s) unlocked & welcome email with login credentials sent (${formatDurationLabel(normalizedDuration)}).`
+            : `Account auto-created & ${validCourses.length} course(s) unlocked (${formatDurationLabel(normalizedDuration)}) • Welcome email failed or skipped.`,
         });
       }
     }

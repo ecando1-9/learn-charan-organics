@@ -9,6 +9,7 @@ import {
   resolveEnrollmentWithRequestFallback,
 } from "@/lib/enrollment-expiry";
 import { v2 as cloudinary } from "cloudinary";
+import { getSignedR2Url, isR2Url } from "@/lib/r2";
 
 export const dynamic = "force-dynamic";
 
@@ -69,8 +70,14 @@ function getCloudinary() {
   return cloudinary;
 }
 
-function getSignedPdfUrl(fileUrl: string, isDownload: boolean): string {
+async function getSignedPdfUrl(fileUrl: string, isDownload: boolean, filename?: string): Promise<string> {
   try {
+    if (isR2Url(fileUrl)) {
+      return await getSignedR2Url(fileUrl, {
+        expiresSeconds: 3600,
+        downloadFileName: isDownload ? filename : undefined,
+      });
+    }
     if (fileUrl.includes("cloudinary.com") && fileUrl.includes("/raw/upload/")) {
       const cld = getCloudinary();
       const match = fileUrl.match(/\/raw\/upload\/(?:v\d+\/)?(.+)$/);
@@ -242,7 +249,7 @@ export async function GET(
     // Serve from server memory cache when available (auth & enrollment already verified above)
     let pdfBytes = getCachedPdfBytes(targetPdf.url);
     if (!pdfBytes) {
-      const targetUrl = getSignedPdfUrl(targetPdf.url, false);
+      const targetUrl = await getSignedPdfUrl(targetPdf.url, false, filename);
       const upstreamRes = await fetch(targetUrl);
 
       if (!upstreamRes.ok || !upstreamRes.body) {
