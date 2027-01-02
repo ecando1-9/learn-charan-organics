@@ -25,11 +25,27 @@ export const dynamic = "force-dynamic";
 function isAllowedDownloadUrl(fileUrl: string) {
   try {
     const url = new URL(fileUrl);
+    if (url.protocol !== "https:") return false;
+
+    const host = url.hostname.toLowerCase();
+    const r2PublicHost = process.env.R2_PUBLIC_URL
+      ? (() => {
+          try {
+            return new URL(process.env.R2_PUBLIC_URL).hostname.toLowerCase();
+          } catch {
+            return "";
+          }
+        })()
+      : "";
+
     return (
-      url.protocol === "https:" &&
-      (url.hostname.endsWith("cloudinary.com") ||
-        url.hostname.endsWith("res.cloudinary.com") ||
-        url.hostname.endsWith("b-cdn.net"))
+      host === "media.charanorganics.com" ||
+      (r2PublicHost !== "" && host === r2PublicHost) ||
+      host.endsWith(".r2.dev") ||
+      host.endsWith(".r2.cloudflarestorage.com") ||
+      host.endsWith("cloudinary.com") ||
+      host.endsWith("res.cloudinary.com") ||
+      host.endsWith("b-cdn.net")
     );
   } catch {
     return false;
