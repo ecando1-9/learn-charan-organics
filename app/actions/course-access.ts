@@ -669,8 +669,9 @@ export async function createAccountAndSendPasswordForPending({
         .maybeSingle();
 
       if (existingProf?.id) {
-        userId = existingProf.id;
-        const { error: updErr } = await admin.auth.admin.updateUserById(userId, {
+        const existingUserId: string = existingProf.id;
+        userId = existingUserId;
+        const { error: updErr } = await admin.auth.admin.updateUserById(existingUserId, {
           password: tempPassword,
           email_confirm: true,
         });
