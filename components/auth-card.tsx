@@ -125,7 +125,7 @@ export function AuthCard({ mode }: { mode: "login" | "register" | "forgot" }) {
         {/* Logo */}
         <div className="flex flex-col items-center gap-4 mb-8">
           <Link href="/" className="grid size-16 place-items-center overflow-hidden rounded-2xl bg-white shadow-lg shadow-forest/20 ring-1 ring-forest/10 transition hover:scale-105">
-            <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics" className="h-full w-full object-contain p-1.5" />
+            <img src="/images/charan-organics-logo.png" alt="Charan Organics" className="h-full w-full object-contain p-1.5" />
           </Link>
           <div className="text-center">
             <h1 className="text-2xl font-black text-forest dark:text-cream">{title}</h1>

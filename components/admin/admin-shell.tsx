@@ -15,7 +15,7 @@ import { NotificationsPopover } from "@/components/notifications-popover";
 import { BunnyUploadProvider } from "@/components/admin/bunny-upload-context";
 import { cn } from "@/lib/utils";
 
-const logoUrl = "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+const logoUrl = "/images/charan-organics-logo.png";
 
 type NavItem = {
   href: string;

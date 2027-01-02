@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { formatCurrency, formatISTDate } from "@/lib/utils";
 import { parseDurationVariants } from "@/lib/course-variants";
 import { parsePdfResources } from "@/lib/course-pdfs";
@@ -31,6 +31,45 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
   const { jobs: bunnyJobs } = useBunnyUploads();
   type CourseFilter = "visible" | "upcoming" | "paid" | "free" | "hidden";
   const [activeFilters, setActiveFilters] = useState<Set<CourseFilter>>(new Set());
+  const [sortBy, setSortBy] = useState<"visible-first" | "alpha-asc" | "alpha-desc" | "newest" | "updated">("visible-first");
+  const [filtersHydrated, setFiltersHydrated] = useState(false);
+
+  // Restore saved filters & sort order after edits/reloads
+  useEffect(() => {
+    try {
+      const savedFilters = sessionStorage.getItem("admin_courses_filters");
+      if (savedFilters) {
+        const parsed = JSON.parse(savedFilters);
+        if (Array.isArray(parsed)) {
+          const valid = parsed.filter((f): f is CourseFilter =>
+            ["visible", "upcoming", "paid", "free", "hidden"].includes(f)
+          );
+          setActiveFilters(new Set(valid));
+        }
+      }
+      const savedSort = sessionStorage.getItem("admin_courses_sort");
+      if (
+        savedSort &&
+        ["visible-first", "alpha-asc", "alpha-desc", "newest", "updated"].includes(savedSort)
+      ) {
+        setSortBy(savedSort as typeof sortBy);
+      }
+    } catch {
+      // ignore storage errors
+    } finally {
+      setFiltersHydrated(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!filtersHydrated) return;
+    try {
+      sessionStorage.setItem("admin_courses_filters", JSON.stringify(Array.from(activeFilters)));
+      sessionStorage.setItem("admin_courses_sort", sortBy);
+    } catch {
+      // ignore storage errors
+    }
+  }, [activeFilters, sortBy, filtersHydrated]);
 
   function toggleFilter(filter: CourseFilter) {
     setActiveFilters((prev) => {
@@ -52,7 +91,6 @@ export function AdminCoursesTable({ courses }: { courses: AdminCourse[] }) {
       return next;
     });
   }
-  const [sortBy, setSortBy] = useState<"visible-first" | "alpha-asc" | "alpha-desc" | "newest" | "updated">("visible-first");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);

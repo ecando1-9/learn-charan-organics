@@ -3,7 +3,7 @@ import Link from "next/link";
 import { cn } from "@/lib/utils";
 
 export const BRAND_LOGO_SRC = "/images/charan-organics-logo.png";
-export const BRAND_LOGO_FALLBACK = "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+export const BRAND_LOGO_FALLBACK = "/images/charan-organics-logo.png";
 
 export function BrandLogo({
   href = "/",

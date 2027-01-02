@@ -308,7 +308,7 @@ export function ResetPasswordCard() {
             className="grid size-16 place-items-center overflow-hidden rounded-2xl bg-white shadow-lg shadow-forest/20 ring-1 ring-forest/10 transition hover:scale-105"
           >
             <img
-              src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png"
+              src="/images/charan-organics-logo.png"
               alt="Charan Organics"
               className="h-full w-full object-contain p-1.5"
             />

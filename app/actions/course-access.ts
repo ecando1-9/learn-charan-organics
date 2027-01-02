@@ -5,7 +5,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkUserIsAdmin, syncAuthUsersToLmsProfiles } from "@/lib/supabase/profile";
 import { createUserNotification } from "@/app/actions/notifications";
-import { sendCourseAccessGrantedEmail, sendCoursePreEnrollmentInviteEmail } from "@/lib/email";
+import crypto from "crypto";
+import { sendCourseAccessGrantedEmail, sendCoursePreEnrollmentInviteEmail, sendStudentWelcomeCredentialsEmail } from "@/lib/email";
 import {
   calculateExpiresAt,
   formatDurationLabel,
@@ -191,10 +192,16 @@ export async function getCourseAccessOverview(
       });
     }
 
+    const enrolledEmails = new Set(
+      enrolledPeople.map((p) => p.email.trim().toLowerCase()).filter(Boolean)
+    );
+
     const pendingPeople: CoursePendingPerson[] = (rawPreEnrollments ?? [])
       .filter(
         (pe: any) =>
-          Array.isArray(pe.course_ids) && pe.course_ids.includes(courseId)
+          Array.isArray(pe.course_ids) &&
+          pe.course_ids.includes(courseId) &&
+          !enrolledEmails.has(String(pe.email || "").trim().toLowerCase())
       )
       .map((pe: any) => ({
         id: pe.id,
@@ -277,7 +284,7 @@ export async function grantCourseAccessToTagEmails({
 
     const { data: course, error: courseErr } = await admin
       .from("lms_courses")
-      .select("id, title, slug, thumbnail_url")
+      .select("id, title, slug, thumbnail_url, price_inr, is_free")
       .eq("id", courseId)
       .maybeSingle();
 
@@ -334,10 +341,14 @@ export async function grantCourseAccessToTagEmails({
       }
 
       const existing = emailToAccount.get(email);
+      const defaultCoursePrice =
+        Boolean((course as any).is_free) || !Number(course.price_inr)
+          ? 0
+          : Math.round(Number(course.price_inr));
       const cleanAmount =
-        typeof amountInr === "number" && Number.isFinite(amountInr) && amountInr >= 0
+        typeof amountInr === "number" && Number.isFinite(amountInr) && amountInr > 0
           ? Math.round(amountInr)
-          : 0;
+          : defaultCoursePrice;
 
       if (existing) {
         const expiresAt = calculateExpiresAt(normalizedDuration, nowIso);
@@ -604,5 +615,147 @@ export async function removePendingCoursePreEnrollment({
     return { success: true };
   } catch (err: any) {
     return { error: err?.message || "Failed to remove pending email." };
+  }
+}
+
+function generateTempPassword(length = 12): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  const bytes = crypto.randomBytes(length);
+  let out = "";
+  for (let i = 0; i < length; i++) {
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
+/**
+ * Creates a confirmed Supabase account for a pending pre-enrollment email,
+ * enrolls them immediately in the course(s), marks the pre-enrollment claimed,
+ * and emails their login email + temporary password via Resend.
+ */
+export async function createAccountAndSendPasswordForPending({
+  preEnrollmentId,
+  email,
+  courseId,
+  durationDays,
+}: {
+  preEnrollmentId: string;
+  email: string;
+  courseId: string;
+  durationDays: number | null;
+}): Promise<{ success?: boolean; emailSent?: boolean; error?: string; message?: string }> {
+  try {
+    const { admin } = await verifyAdmin();
+    const cleanEmail = email.trim().toLowerCase();
+    const studentName = cleanEmail.split("@")[0];
+    const tempPassword = generateTempPassword(12);
+
+    // 1. Create confirmed Supabase Auth user (or reset password if account already exists for resend)
+    let userId: string | null = null;
+    const { data: created, error: createErr } = await admin.auth.admin.createUser({
+      email: cleanEmail,
+      password: tempPassword,
+      email_confirm: true,
+      user_metadata: { full_name: studentName, role: "student" },
+    });
+
+    if (created?.user) {
+      userId = created.user.id;
+    } else if (createErr?.message?.toLowerCase().includes("already")) {
+      const { data: existingProf } = await admin
+        .from("lms_profiles")
+        .select("id")
+        .eq("email", cleanEmail)
+        .maybeSingle();
+
+      if (existingProf?.id) {
+        userId = existingProf.id;
+        const { error: updErr } = await admin.auth.admin.updateUserById(userId, {
+          password: tempPassword,
+          email_confirm: true,
+        });
+        if (updErr) {
+          return { error: updErr.message || "Failed to reset password for resend." };
+        }
+      } else {
+        return { error: createErr?.message || "Account already exists." };
+      }
+    } else {
+      return { error: createErr?.message || "Failed to create student account." };
+    }
+
+    // 2. Ensure lms_profiles row exists
+    await admin.from("lms_profiles").upsert(
+      {
+        id: userId,
+        email: cleanEmail,
+        full_name: studentName,
+        role: "student",
+      },
+      { onConflict: "id" }
+    );
+
+    // 3. Gather course details for enrollment & email
+    const { data: course } = await admin
+      .from("lms_courses")
+      .select("id, title, slug, thumbnail_url")
+      .eq("id", courseId)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    const expiresAt = calculateExpiresAt(durationDays, nowIso);
+
+    await upsertEnrollmentsWithExpiry(admin, {
+      userId,
+      courseIds: [courseId],
+      enrolledAt: nowIso,
+      expiresAt,
+    });
+
+    // 4. Mark pre-enrollment claimed for this course
+    const { data: pre } = await admin
+      .from("lms_pre_enrollments")
+      .select("id, course_ids")
+      .eq("id", preEnrollmentId)
+      .maybeSingle();
+
+    if (pre) {
+      const remaining = ((pre.course_ids ?? []) as string[]).filter((id) => id !== courseId);
+      if (remaining.length === 0) {
+        await admin
+          .from("lms_pre_enrollments")
+          .update({ status: "claimed", claimed_by: userId, claimed_at: nowIso })
+          .eq("id", preEnrollmentId);
+      } else {
+        await admin
+          .from("lms_pre_enrollments")
+          .update({ course_ids: remaining })
+          .eq("id", preEnrollmentId);
+      }
+    }
+
+    // 5. Email login credentials + temporary password to the student
+    const emailRes = await sendStudentWelcomeCredentialsEmail({
+      studentEmail: cleanEmail,
+      studentName,
+      password: tempPassword,
+      courses: course
+        ? [{ id: course.id, title: course.title, slug: course.slug }]
+        : [],
+    }).catch(() => ({ success: false }));
+
+    revalidatePath("/admin/courses");
+    revalidatePath("/admin/enrollments");
+    revalidatePath("/admin/students");
+
+    return {
+      success: true,
+      emailSent: Boolean(emailRes?.success),
+      message: emailRes?.success
+        ? `Account created & password emailed to ${cleanEmail}!`
+        : `Account created & enrolled, but email could not be sent.`,
+    };
+  } catch (err: any) {
+    return { error: err?.message || "Failed to create account and send password." };
   }
 }

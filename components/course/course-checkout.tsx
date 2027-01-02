@@ -89,7 +89,7 @@ function getThumbnail(c: CheckoutCourse) {
     c.youtube_url?.match(/[?&]v=([a-zA-Z0-9_-]+)/)?.[1];
   return match
     ? `https://img.youtube.com/vi/${match}/hqdefault.jpg`
-    : "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+    : "/images/charan-organics-logo.png";
 }
 
 function loadCashfreeSdk(): Promise<boolean> {
@@ -1387,7 +1387,7 @@ export function CourseCheckout({
             <div className="text-center space-y-1.5 pt-1">
               <div className="mx-auto size-12 rounded-2xl bg-forest/5 dark:bg-white/10 grid place-items-center mb-2">
                 <img
-                  src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png"
+                  src="/images/charan-organics-logo.png"
                   alt="Charan Organics"
                   className="size-8 object-contain"
                 />

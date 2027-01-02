@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { v2 as cloudinary } from "cloudinary";
+import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { checkUserIsAdmin } from "@/lib/supabase/profile";
+import {
+  isEnrollmentExpired,
+  resolveEnrollmentWithRequestFallback,
+} from "@/lib/enrollment-expiry";
 
 function getCloudinary() {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
@@ -52,8 +59,71 @@ function isAllowedDownloadUrl(fileUrl: string) {
   }
 }
 
+function accessDeniedResponse(
+  req: NextRequest,
+  status: 401 | 403,
+  title: string,
+  message: string,
+  ctaLabel: string,
+  ctaHref: string
+) {
+  const acceptsHtml = (req.headers.get("accept") || "").includes("text/html");
+  if (!acceptsHtml) {
+    return NextResponse.json({ error: message }, { status });
+  }
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${title} | Charan Organics Academy</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #f6f4ef; color: #162e23; display: flex; align-items: center; justify-content: center; min-height: 100vh; padding: 24px; box-sizing: border-box; }
+    .card { background: #ffffff; border: 1px solid rgba(22,46,35,0.12); border-radius: 24px; max-width: 440px; width: 100%; padding: 36px 28px; text-align: center; box-shadow: 0 12px 32px rgba(22,46,35,0.08); }
+    .icon { width: 52px; height: 52px; border-radius: 50%; background: #fef2f2; color: #dc2626; display: inline-flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 16px; }
+    h1 { font-size: 22px; margin: 0 0 10px; font-weight: 800; }
+    p { font-size: 14px; line-height: 1.55; color: rgba(22,46,35,0.72); margin: 0 0 24px; }
+    a { display: inline-block; background: #162e23; color: #fff; text-decoration: none; font-weight: 700; font-size: 14px; padding: 12px 26px; border-radius: 999px; }
+    a:hover { background: #2f6f4e; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="icon">🔒</div>
+    <h1>${title}</h1>
+    <p>${message}</p>
+    <a href="${ctaHref}">${ctaLabel}</a>
+  </div>
+</body>
+</html>`;
+
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 export async function GET(req: NextRequest) {
   try {
+    // Require authenticated user before serving any file
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) {
+      return accessDeniedResponse(
+        req,
+        401,
+        "Please Log In",
+        "You don't have access to this file. Please log in to your account to continue.",
+        "Log In",
+        "/login"
+      );
+    }
+
     const { searchParams } = new URL(req.url);
     const fileUrl = searchParams.get("url");
     const requestedName = searchParams.get("name") || "download";
@@ -65,6 +135,71 @@ export async function GET(req: NextRequest) {
 
     if (!isAllowedDownloadUrl(fileUrl)) {
       return NextResponse.json({ error: "Unsupported download URL" }, { status: 400 });
+    }
+
+    // Security check: if this URL is attached to a course, require admin or active enrollment
+    const admin = createAdminClient();
+    const isAdmin = await checkUserIsAdmin(user.id, user.email);
+
+    if (!isAdmin) {
+      const { data: matchedPdfRows } = await admin
+        .from("lms_pdf_resources")
+        .select("course_id")
+        .eq("storage_path", fileUrl);
+
+      const matchedCourseIds = new Set<string>(
+        (matchedPdfRows ?? []).map((r: any) => r.course_id).filter(Boolean)
+      );
+
+      // Also check legacy lms_courses.pdf_url
+      const { data: legacyCourses } = await admin
+        .from("lms_courses")
+        .select("id")
+        .eq("pdf_url", fileUrl);
+
+      for (const c of legacyCourses ?? []) {
+        if (c?.id) matchedCourseIds.add(c.id);
+      }
+
+      if (matchedCourseIds.size > 0) {
+        let hasAccess = false;
+        for (const courseId of matchedCourseIds) {
+          const { data: course } = await admin
+            .from("lms_courses")
+            .select("id, price_inr, is_free")
+            .eq("id", courseId)
+            .maybeSingle();
+
+          if (course && (Boolean((course as any).is_free) || Number(course.price_inr) === 0)) {
+            hasAccess = true;
+            break;
+          }
+
+          const { data: rawEnrollment } = await admin
+            .from("lms_enrollments")
+            .select("*")
+            .eq("user_id", user.id)
+            .eq("course_id", courseId)
+            .maybeSingle();
+
+          const enrollment = await resolveEnrollmentWithRequestFallback(admin, rawEnrollment);
+          if (enrollment && enrollment.status === "active" && !isEnrollmentExpired(enrollment)) {
+            hasAccess = true;
+            break;
+          }
+        }
+
+        if (!hasAccess) {
+          return accessDeniedResponse(
+            req,
+            403,
+            "Course Access Required",
+            "You don't have access to this PDF. Please enroll in this course to unlock it.",
+            "Browse Courses",
+            "/courses"
+          );
+        }
+      }
     }
 
     let downloadUrl = fileUrl;

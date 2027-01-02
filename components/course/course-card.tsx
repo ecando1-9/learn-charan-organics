@@ -6,7 +6,7 @@ import { Clock, PlayCircle, CheckCircle2, Calendar, Sparkles } from "lucide-reac
 import type { Course } from "@/lib/types";
 import { formatCurrency, formatISTDate } from "@/lib/utils";
 
-const fallbackThumb = "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+const fallbackThumb = "/images/charan-organics-logo.png";
 
 export function CourseCard({ course }: { course: Course }) {
   const isFree = course.price === 0 || Boolean(course.isFree);

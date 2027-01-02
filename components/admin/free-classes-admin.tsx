@@ -309,7 +309,7 @@ export function FreeClassesAdmin() {
                       c.thumbnail_url ||
                       (videoId
                         ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`
-                        : "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png");
+                        : "/images/charan-organics-logo.png");
 
                     return (
                       <div

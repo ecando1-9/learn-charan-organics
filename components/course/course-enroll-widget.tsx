@@ -547,7 +547,7 @@ export function CourseEnrollWidget({
             <div className="text-center space-y-1.5 pt-1">
               <div className="mx-auto size-12 rounded-2xl bg-forest/5 dark:bg-white/10 grid place-items-center mb-2">
                 <img
-                  src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png"
+                  src="/images/charan-organics-logo.png"
                   alt="Charan Organics"
                   className="size-8 object-contain"
                 />

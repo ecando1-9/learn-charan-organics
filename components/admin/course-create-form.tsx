@@ -900,7 +900,8 @@ export function EditCourseModal({ course, onDone }: { course: EditableCourse; on
     setWhatsappGroupLink(course.whatsappGroupLink || "");
     setMessage(null);
     setOpen(true);
-  }, [course]);
+  // Only reset form state when opening a different course (not on parent re-renders)
+  }, [course.id]);
 
   function close() {
     setOpen(false);
@@ -1287,6 +1288,29 @@ function CourseModal({
   const [portalReady, setPortalReady] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const formId = useId();
+
+  const isUploadingAsset = uploadingThumb || uploadingPdf;
+
+  // Warn user if they try to leave/refresh while thumbnail or PDF is uploading
+  useEffect(() => {
+    if (!isUploadingAsset) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "A file is still uploading. Leaving now will cancel the upload.";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isUploadingAsset]);
+
+  function handleSafeClose() {
+    if (isUploadingAsset) {
+      const ok = window.confirm(
+        "An image or PDF is still uploading. Are you sure you want to go back and cancel the upload?"
+      );
+      if (!ok) return;
+    }
+    onClose();
+  }
 
   useEffect(() => {
     setPortalReady(true);
@@ -1798,10 +1822,10 @@ function CourseModal({
             </div>
           </Field>
 
-          {/* Thumbnail with Cloudinary Upload */}
+          {/* Thumbnail with Cloudflare R2 Upload */}
           <Field
             label="Course Thumbnail (URL or Upload)"
-            hint="Upload promotional cover image directly to Cloudinary or paste an image URL."
+            hint="Upload promotional cover image directly to Cloudflare R2 (auto-optimized to WebP) or paste an image URL."
           >
             <div className="space-y-2">
               <div className={wrapCls}>
@@ -2231,7 +2255,7 @@ function CourseModal({
             {extraFooter}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSafeClose}
               className="flex-1 min-w-[110px] rounded-full border border-forest/15 py-3 text-sm font-bold text-forest hover:bg-forest/5 transition dark:border-white/15 dark:text-cream cursor-pointer"
             >
               Cancel
@@ -2239,11 +2263,11 @@ function CourseModal({
             <button
               type="submit"
               form={formId}
-              disabled={loading}
+              disabled={loading || isUploadingAsset}
               className="flex-1 min-w-[140px] inline-flex items-center justify-center gap-2 rounded-full bg-forest py-3 text-sm font-bold text-white hover:bg-leaf transition disabled:opacity-60 cursor-pointer shadow-md"
             >
-              {loading ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}
-              {loading ? "Saving…" : submitLabel}
+              {loading || isUploadingAsset ? <Loader2 size={16} className="animate-spin" /> : <Link2 size={16} />}
+              {isUploadingAsset ? "Uploading…" : loading ? "Saving…" : submitLabel}
             </button>
           </div>
         </div>

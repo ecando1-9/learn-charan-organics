@@ -25,6 +25,7 @@ import {
   grantCourseAccessToTagEmails,
   revokeCourseUserAccess,
   removePendingCoursePreEnrollment,
+  createAccountAndSendPasswordForPending,
   updateCourseUserDuration,
   type CourseAccessOverviewData,
   type TagGrantItemResult,
@@ -117,10 +118,14 @@ export function CourseAccessManagerModal({
   const [tagDraft, setTagDraft] = useState("");
   const tagInputRef = useRef<HTMLInputElement>(null);
 
-  // Duration selector state
+  // Duration selector state (mandatory: admin must explicitly pick a duration)
   const [durationMode, setDurationMode] = useState<"preset" | "custom">("preset");
   const [selectedDurationDays, setSelectedDurationDays] = useState<number | null>(null);
+  const [durationSelected, setDurationSelected] = useState(false);
   const [customDaysInput, setCustomDaysInput] = useState("30");
+
+  // Auto-create account & send password for new emails (checked by default)
+  const [autoCreateAccount, setAutoCreateAccount] = useState(true);
 
   // Payment / UTR logging state
   const [utrOrRef, setUtrOrRef] = useState("");
@@ -138,6 +143,11 @@ export function CourseAccessManagerModal({
   const [listTab, setListTab] = useState<"all" | "active" | "pending" | "expired">("all");
   const [peopleSearch, setPeopleSearch] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [failedEmailRetry, setFailedEmailRetry] = useState<{
+    id: string;
+    email: string;
+    durationDays: number | null;
+  } | null>(null);
   const [editingDurationUserId, setEditingDurationUserId] = useState<string | null>(null);
   const [editingDurationDays, setEditingDurationDays] = useState<string>("30");
 
@@ -247,6 +257,47 @@ export function CourseAccessManagerModal({
     return { green, red, invalid };
   }, [allStagedEmails, registeredMap]);
 
+  async function handleCreateAccountForPending(pending: {
+    id: string;
+    email: string;
+    durationDays: number | null;
+  }) {
+    if (
+      !confirm(
+        `Create an account for ${pending.email}, enroll them in this course, and email their temporary password?`
+      )
+    ) {
+      return;
+    }
+    setBusyId(pending.id);
+    setGrantFeedback(null);
+    setFailedEmailRetry(null);
+    const res = await createAccountAndSendPasswordForPending({
+      preEnrollmentId: pending.id,
+      email: pending.email,
+      courseId: selectedCourseId,
+      durationDays: pending.durationDays,
+    });
+    setBusyId(null);
+    if (res.error) {
+      setGrantFeedback({ type: "error", text: res.error });
+    } else if (!res.emailSent) {
+      setFailedEmailRetry(pending);
+      setGrantFeedback({
+        type: "error",
+        text: `Account created & enrolled for ${pending.email}, but email was NOT sent. Click "Resend Mail" to send a fresh password email.`,
+      });
+      await loadCourseOverview(selectedCourseId);
+    } else {
+      setFailedEmailRetry(null);
+      setGrantFeedback({
+        type: "success",
+        text: res.message || `Account created and password emailed to ${pending.email}!`,
+      });
+      await loadCourseOverview(selectedCourseId);
+    }
+  }
+
   async function handleGrantSubmit(e: React.FormEvent) {
     e.preventDefault();
     setGrantFeedback(null);
@@ -261,6 +312,14 @@ export function CourseAccessManagerModal({
       setGrantFeedback({
         type: "error",
         text: "Please enter at least one email address (separate multiple emails with commas).",
+      });
+      return;
+    }
+
+    if (!durationSelected) {
+      setGrantFeedback({
+        type: "error",
+        text: "Please select an Access Duration before granting access.",
       });
       return;
     }
@@ -369,6 +428,12 @@ export function CourseAccessManagerModal({
     return pendingList.filter((p) => p.email.toLowerCase().includes(q));
   }, [pendingList, listTab, peopleSearch]);
 
+  function handleSafeClose() {
+    const ok = window.confirm("Are you sure you want to close Manage Access?");
+    if (!ok) return;
+    onClose();
+  }
+
   if (!isOpen) return null;
 
   return (
@@ -420,7 +485,7 @@ export function CourseAccessManagerModal({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleSafeClose}
               className="grid size-9 place-items-center rounded-full text-ink/50 hover:text-ink dark:text-cream/50 dark:hover:text-cream hover:bg-forest/5 dark:hover:bg-white/5 transition cursor-pointer"
             >
               <X size={18} />
@@ -572,7 +637,7 @@ export function CourseAccessManagerModal({
               <div className="flex flex-wrap items-center gap-1.5">
                 {DURATION_PRESETS.map((preset) => {
                   const isActive =
-                    durationMode === "preset" && selectedDurationDays === preset.days;
+                    durationSelected && durationMode === "preset" && selectedDurationDays === preset.days;
                   return (
                     <button
                       key={preset.label}
@@ -580,6 +645,7 @@ export function CourseAccessManagerModal({
                       onClick={() => {
                         setDurationMode("preset");
                         setSelectedDurationDays(preset.days);
+                        setDurationSelected(true);
                       }}
                       className={`rounded-xl px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
                         isActive
@@ -594,7 +660,10 @@ export function CourseAccessManagerModal({
 
                 <button
                   type="button"
-                  onClick={() => setDurationMode("custom")}
+                  onClick={() => {
+                    setDurationMode("custom");
+                    setDurationSelected(true);
+                  }}
                   className={`rounded-xl px-3 py-1.5 text-[11px] font-bold border transition cursor-pointer ${
                     durationMode === "custom"
                       ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
@@ -672,9 +741,22 @@ export function CourseAccessManagerModal({
                 </span>
               </div>
 
+              {/* Auto-create account checkbox (checked by default) */}
+              <label className="flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2 text-xs font-bold text-emerald-800 dark:text-emerald-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoCreateAccount}
+                  onChange={(e) => setAutoCreateAccount(e.target.checked)}
+                  className="size-4 accent-emerald-600 rounded"
+                />
+                <span>
+                  Create account &amp; send random password automatically for new emails
+                </span>
+              </label>
+
               <button
                 type="submit"
-                disabled={submitting || allStagedEmails.length === 0}
+                disabled={submitting || allStagedEmails.length === 0 || !durationSelected}
                 className="inline-flex items-center gap-2 rounded-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 disabled:opacity-40 px-5 py-2.5 text-xs font-black text-white shadow-md transition cursor-pointer"
               >
                 {submitting ? (
@@ -710,6 +792,21 @@ export function CourseAccessManagerModal({
                   )}
                   <span>{grantFeedback.text}</span>
                 </p>
+                {failedEmailRetry && (
+                  <button
+                    type="button"
+                    onClick={() => handleCreateAccountForPending(failedEmailRetry)}
+                    disabled={busyId === failedEmailRetry.id}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-60"
+                  >
+                    {busyId === failedEmailRetry.id ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Send size={12} />
+                    )}
+                    <span>Resend Mail</span>
+                  </button>
+                )}
 
                 {grantFeedback.results && grantFeedback.results.length > 0 && (
                   <div className="space-y-1 pt-1">
@@ -983,20 +1080,36 @@ export function CourseAccessManagerModal({
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCancelPending(pending.id, pending.email)}
-                      disabled={busyId === pending.id}
-                      className="inline-flex items-center gap-1 rounded-xl border border-rose-500/20 bg-white dark:bg-white/5 hover:bg-rose-500 hover:text-white text-rose-600 dark:text-rose-300 px-3 py-1.5 text-[11px] font-bold transition cursor-pointer shrink-0"
-                    >
-                      {busyId === pending.id ? (
-                        <Loader2 size={13} className="animate-spin" />
-                      ) : (
-                        <>
-                          <Trash2 size={12} /> Cancel
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleCreateAccountForPending(pending)}
+                        disabled={busyId === pending.id}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-60"
+                      >
+                        {busyId === pending.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <>
+                            <Send size={12} /> Create Account &amp; Send Password
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelPending(pending.id, pending.email)}
+                        disabled={busyId === pending.id}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-500/20 bg-white dark:bg-white/5 hover:bg-rose-500 hover:text-white text-rose-600 dark:text-rose-300 px-3 py-1.5 text-[11px] font-bold transition cursor-pointer shrink-0"
+                      >
+                        {busyId === pending.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <>
+                            <Trash2 size={12} /> Cancel
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>

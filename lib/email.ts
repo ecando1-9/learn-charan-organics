@@ -159,7 +159,7 @@ export async function sendEnrollmentApprovalEmail({
         const overviewCourseUrl = `${appUrl}/courses/${c.slug || c.id}`;
         const thumbnailSrc =
           c.thumbnail_url ||
-          "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+          "https://learn.charanorganics.com/images/charan-organics-logo.png";
         const launchFormatted = c.launchDate
           ? new Date(c.launchDate).toLocaleDateString("en-IN", {
               timeZone: "Asia/Kolkata",
@@ -291,7 +291,7 @@ export async function sendEnrollmentApprovalEmail({
           <!-- Corporate Header Banner -->
           <tr>
             <td style="background-color: #0b291b; padding: 32px 28px 26px 28px; text-align: center; border-bottom: 3px solid #10b981;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Academy" width="64" height="64" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.22); background-color: #ffffff;" />
+              <img src="https://learn.charanorganics.com/images/charan-organics-logo.png" alt="Charan Organics Academy" width="64" height="64" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.22); background-color: #ffffff;" />
               <h1 style="color: #ffffff; margin: 0; font-size: 23px; font-weight: 800; letter-spacing: -0.3px;">Charan Organics Academy</h1>
               <p style="color: #a7f3d0; margin: 5px 0 0 0; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.6px;">Official Admission Confirmation &amp; Course License</p>
             </td>
@@ -617,7 +617,7 @@ export async function sendPasswordResetEmail({
           <!-- Corporate Header Banner -->
           <tr>
             <td style="background-color: #0b291b; padding: 34px 28px 28px 28px; text-align: center; border-bottom: 3px solid #10b981;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Logo" width="70" height="70" style="display: block; margin: 0 auto 12px auto; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
+              <img src="https://learn.charanorganics.com/images/charan-organics-logo.png" alt="Charan Organics Logo" width="70" height="70" style="display: block; margin: 0 auto 12px auto; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
               <h1 style="color: #ffffff; margin: 0; font-size: 23px; font-weight: 900; letter-spacing: -0.5px;">Charan Organics Academy</h1>
               <p style="color: #a7f3d0; margin: 6px 0 0 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.4px;">Account Security &bull; Password Reset</p>
             </td>
@@ -863,7 +863,7 @@ export async function sendStudentWelcomeCredentialsEmail({
           <!-- Header Banner -->
           <tr>
             <td style="background-color: #0b291b; padding: 34px 28px 26px 28px; text-align: center; border-bottom: 3px solid #10b981;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Logo" width="70" height="70" style="display: block; margin: 0 auto 12px auto; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
+              <img src="https://learn.charanorganics.com/images/charan-organics-logo.png" alt="Charan Organics Logo" width="70" height="70" style="display: block; margin: 0 auto 12px auto; border-radius: 16px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
               <h1 style="color: #ffffff; margin: 0; font-size: 23px; font-weight: 900; letter-spacing: -0.5px;">Charan Organics Academy</h1>
               <p style="color: #a7f3d0; margin: 6px 0 0 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.4px;">Official Student Account &bull; Access Credentials</p>
             </td>
@@ -1091,7 +1091,7 @@ export async function sendAdminCourseAccessRequestEmail({
           <!-- Admin Alert Header -->
           <tr>
             <td style="background-color: #0b291b; padding: 32px 28px 24px 28px; text-align: center; border-bottom: 3px solid #f59e0b;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Logo" width="65" height="65" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
+              <img src="https://learn.charanorganics.com/images/charan-organics-logo.png" alt="Charan Organics Logo" width="65" height="65" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
               <h1 style="color: #ffffff; margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -0.5px;">Charan Organics Academy</h1>
               <p style="color: #fde68a; margin: 6px 0 0 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.4px;">
                 🔔 Action Required &bull; New Course Access Request
@@ -1357,7 +1357,7 @@ export async function sendCourseAccessGrantedEmail({
 
           <tr>
             <td style="background-color: #0b291b; padding: 32px 28px 24px 28px; text-align: center; border-bottom: 3px solid #10b981;">
-              <img src="https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png" alt="Charan Organics Logo" width="66" height="66" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
+              <img src="https://learn.charanorganics.com/images/charan-organics-logo.png" alt="Charan Organics Logo" width="66" height="66" style="display: block; margin: 0 auto 12px auto; border-radius: 14px; border: 2px solid rgba(255,255,255,0.25); background-color: #ffffff;" />
               <h1 style="color: #ffffff; margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -0.5px;">Charan Organics Academy</h1>
               <p style="color: #a7f3d0; margin: 6px 0 0 0; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.4px;">
                 🎓 Course Access Activated

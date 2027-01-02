@@ -6,7 +6,7 @@ export const SHOP_URL = "https://charanorganics.com";
 export const BRAND_NAME = "Charan Organics Academy";
 export const BRAND_LEGAL_NAME = "Charan Organics";
 export const BRAND_LOGO_URL =
-  "https://res.cloudinary.com/dur6fkyoz/image/upload/v1773331762/charan-emblem-tight_c2mcw3.png";
+  "https://learn.charanorganics.com/images/charan-organics-logo.png";
 export const SUPPORT_EMAIL = "orders@charanorganics.com";
 export const SUPPORT_PHONE = "+918985482084";
 
